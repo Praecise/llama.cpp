@@ -446,6 +446,10 @@ MTMD_API int32_t mtmd_gen_audio_process(mtmd_context * ctx,
 
 /////////////////////////////////////////
 
+// compute float32 matrix products in full float32 (no TF32 tensor ops) on every encoder and
+// generator of this context, so a float32 projector reproduces a float32 reference
+MTMD_API void mtmd_set_fp32_matmul(mtmd_context * ctx, bool fp32);
+
 // test function, to be used in test-mtmd-c-api.c
 MTMD_API mtmd_input_chunks * mtmd_test_create_input_chunks(void);
 

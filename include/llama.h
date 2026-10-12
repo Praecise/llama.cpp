@@ -1170,6 +1170,10 @@ extern "C" {
     // If set to true, the model will only attend to the past tokens
     LLAMA_API void llama_set_causal_attn(struct llama_context * ctx, bool causal_attn);
 
+    // Compute float32 matrix products in full float32 on backends that round them to a narrower
+    // format by default (TF32 tensor ops), so a float32 model reproduces a float32 reference
+    LLAMA_API void llama_set_fp32_matmul(struct llama_context * ctx, bool fp32);
+
     // Returns whether the context is currently using causal attention
     LLAMA_API bool llama_get_causal_attn(const struct llama_context * ctx);
 

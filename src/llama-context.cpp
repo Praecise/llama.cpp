@@ -1254,6 +1254,20 @@ void llama_context::set_embeddings_nextn(bool value, bool masked) {
     cparams.embeddings_nextn_masked = masked;
 }
 
+void llama_context::set_fp32_matmul(bool fp32) {
+    for (auto & backend : backends) {
+        ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
+        if (dev == nullptr) {
+            continue;
+        }
+        auto set_fp32_gemm = (void (*)(ggml_backend_t, bool))
+            ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "ggml_backend_set_fp32_gemm");
+        if (set_fp32_gemm) {
+            set_fp32_gemm(backend.get(), fp32);
+        }
+    }
+}
+
 void llama_context::set_embeddings_layer_inp(uint32_t lid, bool enable) {
     LLAMA_LOG_DEBUG("%s: lid = %d, enable = %d\n", __func__, lid, enable);
 
@@ -3836,17 +3850,7 @@ int32_t llama_context::opt_grad_init(struct llama_model * model, enum ggml_opt_l
 
     // a gradient is computed in FP32: a backend that rounds F32 products to a narrower format by
     // default (TF32 tensor ops) computes them in full FP32 for this context
-    for (auto & backend : backends) {
-        ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
-        if (dev == nullptr) {
-            continue;
-        }
-        auto set_fp32_gemm = (void (*)(ggml_backend_t, bool))
-            ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev), "ggml_backend_set_fp32_gemm");
-        if (set_fp32_gemm) {
-            set_fp32_gemm(backend.get(), true);
-        }
-    }
+    set_fp32_matmul(true);
 
     // size the graphs and the scheduler for gradient graphs before the optimizer context takes the scheduler
     opt_grad_graphs    = true;
@@ -4449,6 +4453,10 @@ void llama_set_embeddings(llama_context * ctx, bool embeddings) {
 
 void llama_set_causal_attn(llama_context * ctx, bool causal_attn) {
     ctx->set_causal_attn(causal_attn);
+}
+
+void llama_set_fp32_matmul(llama_context * ctx, bool fp32) {
+    ctx->set_fp32_matmul(fp32);
 }
 
 bool llama_get_causal_attn(const llama_context * ctx) {
