@@ -1164,7 +1164,10 @@ void launch_fattn(
         };
 
         const int  max_blocks   = max_blocks_per_sm*nsm;
-        const bool use_stream_k = should_use_stream_k(cc, ntiles_dst, max_blocks, Q->ne[0]);
+        // One query row per sequence is never split over the KV: the split follows the number of
+        // output tiles, which grows with the sequences decoding in the same batch, so a decoding
+        // row's sum would run in another order beside them. Each tile then takes its whole KV.
+        const bool use_stream_k = Q->ne[1] > 1 && should_use_stream_k(cc, ntiles_dst, max_blocks, Q->ne[0]);
 
         blocks_num.x = ntiles_dst;
         blocks_num.y = 1;
