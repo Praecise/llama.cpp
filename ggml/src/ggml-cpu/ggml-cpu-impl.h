@@ -8,6 +8,12 @@
 #include <stdlib.h> // load `stdlib.h` before other headers to work around MinGW bug: https://sourceforge.net/p/mingw-w64/bugs/192/
 //#include <stddef.h>
 #include <stdbool.h>
+
+// Rows of src1 up to which a matrix multiplication takes the vector path for every row (vec_dot,
+// or gemv on repacked weights) instead of a matrix kernel. The two sum in different orders, so a
+// batch that decodes one token for each of up to this many sequences is computed row by row the
+// same way, and a row's result does not depend on how many other rows share its batch.
+#define GGML_CPU_VEC_MAX_ROWS 8
 #include <string.h> // memcpy
 #include <math.h>   // fabsf
 

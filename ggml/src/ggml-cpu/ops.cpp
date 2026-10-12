@@ -9496,7 +9496,12 @@ static void ggml_compute_forward_flash_attn_ext_f16(
     const bool use_ref = params->use_ref;
 
     const bool kv_is_f32_or_f16 = (k->type == GGML_TYPE_F32 || k->type == GGML_TYPE_F16);
-    const bool use_split_kv_path = !use_ref && (neq1 == 1 && neq3 == 1) && kv_is_f32_or_f16 && (k->type == v->type) && q->type == GGML_TYPE_F32 && nek1 >= 512;
+    // A single query row is not split over the KV across threads. That split was taken for one
+    // query row in one stream only, so a decoding sequence's attention summed in another order
+    // when other sequences decoded in the same batch. Every query row of a few-row batch now runs
+    // one_chunk over its KV in position order.
+    const bool use_split_kv_path = false;
+    GGML_UNUSED(kv_is_f32_or_f16);
 
     if (use_split_kv_path) {
         const int64_t chunk_size = (nek1 + nth - 1) / nth;

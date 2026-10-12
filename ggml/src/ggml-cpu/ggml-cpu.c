@@ -1265,8 +1265,11 @@ void ggml_compute_forward_mul_mat(
         return;
     }
 
+    // Up to GGML_CPU_VEC_MAX_ROWS rows every row takes the vec_dot path.
+    const bool vec_rows = dst->src[1]->ne[1] <= GGML_CPU_VEC_MAX_ROWS;
+
     // If tiled is supported, it will execute the full op here and we return
-    if (ggml_compute_forward_mul_mat_tiled(params, dst)) {
+    if (!vec_rows && ggml_compute_forward_mul_mat_tiled(params, dst)) {
         return;
     }
 
@@ -1305,7 +1308,7 @@ void ggml_compute_forward_mul_mat(
 
     const bool src1_cont = ggml_is_contiguous(src1);
 
-    if (!params->use_ref && src1_cont) {
+    if (!params->use_ref && !vec_rows && src1_cont) {
         for (int64_t i13 = 0; i13 < ne13; i13++)
             for (int64_t i12 = 0; i12 < ne12; i12++)
                 if (!llamafile_sgemm(params,
@@ -1384,7 +1387,7 @@ UseGgmlGemm1:;
     ggml_barrier(params->threadpool);
 
 #if GGML_USE_LLAMAFILE
-    if (!params->use_ref && src1->type != vec_dot_type) {
+    if (!params->use_ref && !vec_rows && src1->type != vec_dot_type) {
         const void* wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
         const size_t row_size = ggml_row_size(vec_dot_type, ne10);
 
