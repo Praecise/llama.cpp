@@ -160,9 +160,10 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1(ggml_backend_cuda_con
     if constexpr (ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 1, ncols2)) {
         // a sparse variant at the full tile width gathers the union of its queries once, prefer it for large batches
         constexpr bool has_wide_sparse = ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(DKQ, DV, 64/ncols2, ncols2);
-        // Never for one query row per sequence: the sparse choice follows the KV length, which a
-        // decoding sequence shares with whatever decodes beside it.
-        if (Q->ne[1] > 1 && !(has_wide_sparse && Q->ne[1] > 32/ncols2) &&
+        // Never for up to 8 query rows per sequence (a decoded row or a verified block): the
+        // sparse choice follows the KV length, which a decoding sequence shares with whatever
+        // decodes beside it.
+        if (Q->ne[1] > 8 && !(has_wide_sparse && Q->ne[1] > 32/ncols2) &&
                 ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(cc, dst, 1, ncols2)) {
             ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 1, ncols2>(ctx, dst);
             return;
@@ -170,8 +171,10 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1(ggml_backend_cuda_con
     }
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 
+    // Up to 8 query rows per sequence all take the same tile width, so a row is computed the same
+    // way decoded alone or verified in a block of drafted rows.
     if constexpr (ncols2 <= 8) {
-        if (turing_mma_available(cc) && Q->ne[1] <= 8/ncols2) {
+        if (turing_mma_available(cc) && Q->ne[1] <= 8) {
             ggml_cuda_flash_attn_ext_mma_f16_case<DKQ, DV, 8/ncols2, ncols2>(ctx, dst);
             return;
         }
@@ -677,13 +680,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     if (turing_mma_available(cc) && Q->ne[0] != 40 && Q->ne[0] != 72) {
         if (can_use_vector_kernel) {
             if (!ggml_is_quantized(K->type) && !ggml_is_quantized(V->type)) {
-                // One query row per sequence takes the vector kernel, however many sequences share
-                // the batch and however long their KV is. Choosing by sequence count or KV length
-                // computed a decoding sequence's attention with another kernel when other
-                // sequences decoded beside it, and its result changed with them.
-                if (cc >= GGML_CUDA_CC_ADA_LOVELACE && Q->ne[1] == 1) {
-                    return BEST_FATTN_KERNEL_VEC;
-                }
+                // F16 K/V take the MMA kernel for every query count. With the vector kernel for one
+                // query row, a decoded row and the same row verified in a block of drafted rows
+                // ran on different kernels and rounded differently, and so did a decoding
+                // sequence alone and beside others.
             } else {
                 if (cc >= GGML_CUDA_CC_ADA_LOVELACE) {
                     if (Q->ne[1] <= 2) {
