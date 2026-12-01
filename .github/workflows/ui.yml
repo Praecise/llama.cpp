@@ -55,14 +55,14 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           ref: ${{ github.event.inputs.sha || github.event.pull_request.head.sha || github.sha || github.head_ref || github.ref_name }}
 
       - name: Setup Node.js
         id: node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           # cache: "npm"
@@ -70,7 +70,7 @@ jobs:
           package-manager-cache: false
 
       - name: Download built UI artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: llama-ui.zip
           path: tools/ui/dist/
@@ -78,7 +78,7 @@ jobs:
       - name: Install dependencies
         id: setup
         if: ${{ steps.node.conclusion == 'success' }}
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: tools/ui
 
       - name: Run type checking
@@ -113,14 +113,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           ref: ${{ github.event.inputs.sha || github.event.pull_request.head.sha || github.sha || github.head_ref || github.ref_name }}
 
       - name: Setup Node.js
         id: node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           # cache: "npm"
@@ -130,11 +130,11 @@ jobs:
       - name: Install dependencies
         id: setup
         if: ${{ steps.node.conclusion == 'success' }}
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: tools/ui
 
       - name: Download built UI artifacts (reuses ui-build)
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: llama-ui.zip
           path: tools/ui/dist/
