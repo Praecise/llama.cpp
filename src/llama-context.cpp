@@ -4556,6 +4556,12 @@ int32_t llama_context::opt_grad_sequence(const llama_token * tokens, int32_t n_t
         if (cparams.embeddings) {
             logits = cparams.pooling_type == LLAMA_POOLING_TYPE_NONE ? res->get_embd() : res->get_embd_pooled();
         }
+        if (logits && cparams.embeddings && cparams.pooling_type != LLAMA_POOLING_TYPE_NONE &&
+            ggml_nelements(logits) > opt_grad_output_size(n_tokens)) {
+            // a pooled output has one column per pooling span; the sequence is the first
+            logits = ggml_view_1d(res->get_ctx(), logits, opt_grad_output_size(n_tokens), 0);
+            ggml_build_forward_expand(gf, logits);
+        }
         if (!logits || ggml_nelements(logits) != opt_grad_output_size(n_tokens)) {
             LLAMA_LOG_ERROR("%s: the graph has no output of the expected size\n", __func__);
             ret = -2;
