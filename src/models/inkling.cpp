@@ -508,7 +508,7 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
             }
 
             cur = build_attn(inp_attn,
-                    layer.wo, NULL, NULL,
+                    layer.wo, NULL,
                     q, k, v, kq_b, nullptr, nullptr, 1.0f, il);
         }
         cb(cur, "inkling_attn_o", il);
@@ -518,9 +518,9 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
 
     auto build_dense_ffn = [&](ggml_tensor * cur, int il) -> ggml_tensor * {
         cur = build_ffn(cur,
-                model.layers[il].ffn_up,   NULL, NULL,
-                model.layers[il].ffn_gate, NULL, NULL,
-                model.layers[il].ffn_down, NULL, NULL,
+                model.layers[il].ffn_up,   NULL,
+                model.layers[il].ffn_gate, NULL,
+                model.layers[il].ffn_down, NULL,
                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
         cur = ggml_mul(ctx0, cur, model.layers[il].ffn_gscale);
         cb(cur, "inkling_dense_ffn_out", il);
