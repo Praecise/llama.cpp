@@ -111,7 +111,7 @@ llama_model_qwen3omnitalker::graph::graph(const llama_model & model, const llm_g
             cb(Vcur, "Vcur", il);
 
             cur = build_attn(inp_attn,
-                    model.layers[il].wo, model.layers[il].wo_b, model.layers[il].wo_s,
+                    model.layers[il].wo, model.layers[il].wo_b,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
         }
 
@@ -147,9 +147,9 @@ llama_model_qwen3omnitalker::graph::graph(const llama_model & model, const llm_g
             cb(gate, "ffn_shexp_gate", il);
 
             ggml_tensor * shexp = build_ffn(cur,
-                    model.layers[il].ffn_up_shexp,   NULL, NULL,
-                    model.layers[il].ffn_gate_shexp, NULL, NULL,
-                    model.layers[il].ffn_down_shexp, NULL, NULL,
+                    model.layers[il].ffn_up_shexp,   NULL,
+                    model.layers[il].ffn_gate_shexp, NULL,
+                    model.layers[il].ffn_down_shexp, NULL,
                     NULL,
                     LLM_FFN_SILU, LLM_FFN_PAR, il);
             cb(shexp, "ffn_shexp", il);
@@ -169,7 +169,7 @@ llama_model_qwen3omnitalker::graph::graph(const llama_model & model, const llm_g
     cb(cur, "result_norm", -1);
     res->t_embd = cur;
 
-    cur = build_lora_mm(model.output, cur, model.output_s);
+    cur = build_lora_mm(model.output, cur);
 
     // logits over the full vocabulary: -inf for the text rows, then the codec head
     const int64_t pad = model.tok_embd->ne[1] - model.output->ne[1];
