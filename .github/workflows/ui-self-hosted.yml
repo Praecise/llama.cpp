@@ -59,18 +59,18 @@ jobs:
     continue-on-error: true
     steps:
       - name: Checkout code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           ref: ${{ github.event.inputs.sha || github.event.pull_request.head.sha || github.sha || github.head_ref || github.ref_name }}
 
       - name: Install dependencies
         id: setup
-        run: npm ci --ignore-scripts
+        run: npm ci
         working-directory: tools/ui
 
       - name: Download built UI artifacts
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@v6
         with:
           name: llama-ui.zip
           path: tools/ui/dist/
@@ -101,18 +101,18 @@ jobs:
     runs-on: [self-hosted, PLAYWRIGHT]
     steps:
       - name: Checkout code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           ref: ${{ github.event.inputs.sha || github.event.pull_request.head.sha || github.sha || github.head_ref || github.ref_name }}
 
       - name: Install dependencies
         id: setup
-        run: npm ci --ignore-scripts
+        run: npm ci
         working-directory: tools/ui
 
       - name: Download built UI artifacts
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@v6
         with:
           name: llama-ui.zip
           path: tools/ui/dist/

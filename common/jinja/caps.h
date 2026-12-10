@@ -4,7 +4,6 @@
 
 #include <string>
 #include <map>
-#include <vector>
 
 namespace jinja {
 
@@ -19,12 +18,6 @@ struct caps {
 
     // supports reasoning effort levels
     bool supports_reasoning_effort = false;
-
-    // reasoning effort levels the template renders distinctly, from lowest to highest
-    std::vector<std::string> reasoning_effort_levels;
-
-    // reasoning effort levels the template raises on
-    std::vector<std::string> reasoning_effort_rejected;
 
     // one of the 2 content capabilities must be true
     bool supports_string_content = true;

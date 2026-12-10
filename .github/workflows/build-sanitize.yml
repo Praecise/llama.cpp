@@ -49,14 +49,14 @@ jobs:
         - sanitizer: THREAD
           machine: ubuntu-24.04
         - sanitizer: UNDEFINED
-          machine: [self-hosted, X64, Linux, CPU]
+          machine: [self-hosted, X64, Linux]
 
     runs-on: ${{ matrix.machine }}
 
     steps:
       - name: Clone
         id: checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6
 
       # - name: ccache
       #   uses: ggml-org/ccache-action@v1.2.24

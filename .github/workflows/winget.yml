@@ -17,7 +17,7 @@ jobs:
 
     steps:
       - name: Install cargo binstall
-        uses: cargo-bins/cargo-binstall@268643a6b5ea099f5718ee5cd3ff7dc89a5eb49b # sha-pinned
+        uses: cargo-bins/cargo-binstall@268643a6b5ea099f5718ee5cd3ff7dc89a5eb49b
 
       - name: Install komac
         run: |
@@ -27,7 +27,7 @@ jobs:
       # development release builds.
       - name: Find latest release
         id: find_latest_release
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@v8
         with:
           script: |
             const { data: releases } = await github.rest.repos.listReleases({

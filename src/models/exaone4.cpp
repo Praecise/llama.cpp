@@ -5,7 +5,6 @@ void llama_model_exaone4::load_arch_hparams(llama_model_loader & ml) {
         hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
         hparams.n_swa = 4096;
         load_swa_pattern(ml, 4);
-        hparams.rope_pattern = hparams.is_swa_impl;
 
         hparams.rope_freq_base_train_swa  = hparams.rope_freq_base_train;
         hparams.rope_freq_scale_train_swa = hparams.rope_freq_scale_train;
@@ -71,26 +70,16 @@ void llama_model_exaone4::load_arch_tensors(llama_model_loader &) {
     }
 }
 
-llama_rope_params llama_model_exaone4::get_rope_params(const llama_cparams & cparams, int il) const {
-    auto res = llama_model::get_rope_params(cparams, il);
-
-    // the SWA layers use the global base and scale
-    res.freq_base  = cparams.rope_freq_base;
-    res.freq_scale = cparams.rope_freq_scale;
-
-    return res;
-}
-
 std::unique_ptr<llm_graph_context> llama_model_exaone4::build_arch_graph(const llm_graph_params & params) const {
     if (hparams.swa_type == LLAMA_SWA_TYPE_STANDARD) {
-        return std::make_unique<graph<true>>(params);
+        return std::make_unique<graph<true>>(*this, params);
     } else {
-        return std::make_unique<graph<false>>(params);
+        return std::make_unique<graph<false>>(*this, params);
     }
 }
 
 template <bool iswa>
-llama_model_exaone4::graph<iswa>::graph(const llm_graph_params & params) :
+llama_model_exaone4::graph<iswa>::graph(const llama_model & model, const llm_graph_params & params) :
     llm_graph_context(params) {
     const int64_t n_embd_head = hparams.n_embd_head_k();
 
@@ -119,11 +108,13 @@ llama_model_exaone4::graph<iswa>::graph(const llm_graph_params & params) :
         ggml_tensor * inpSA = inpL;
 
         // use RoPE for SWA layers or non-SWA models
+        const bool use_rope = hparams.is_swa(il) || hparams.swa_type == LLAMA_SWA_TYPE_NONE;
 
         cur = inpL;
 
         // self-attention
         {
+            ggml_tensor * rope_factors = model.get_rope_factors(cparams, il);
 
             auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                     n_embd_head, n_head, n_head_kv, il);
@@ -133,14 +124,19 @@ llama_model_exaone4::graph<iswa>::graph(const llm_graph_params & params) :
             cb(Qcur, "Qcur_normed", il);
             cb(Kcur, "Kcur_normed", il);
 
-            Qcur = build_rope(Qcur, inp_pos, il);
-            Kcur = build_rope(Kcur, inp_pos, il);
+            if (use_rope) {
+                Qcur = ggml_rope_ext(ctx0, Qcur, inp_pos, rope_factors, n_rot, rope_type, n_ctx_orig, freq_base,
+                                     freq_scale, ext_factor, attn_factor, beta_fast, beta_slow);
+
+                Kcur = ggml_rope_ext(ctx0, Kcur, inp_pos, rope_factors, n_rot, rope_type, n_ctx_orig, freq_base,
+                                     freq_scale, ext_factor, attn_factor, beta_fast, beta_slow);
+            }
             cb(Qcur, "Qcur", il);
             cb(Kcur, "Kcur", il);
             cb(Vcur, "Vcur", il);
 
             cur = build_attn(inp_attn,
-                    model.layers[il].wo, NULL,
+                    model.layers[il].wo, NULL, model.layers[il].wo_s,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f / sqrtf(float(n_embd_head)), il);
             cb(cur, "attn_out", il);
         }
@@ -156,9 +152,9 @@ llama_model_exaone4::graph<iswa>::graph(const llm_graph_params & params) :
 
         // feed-forward network
         cur = build_ffn(ffn_inp,
-                model.layers[il].ffn_up, NULL,
-                model.layers[il].ffn_gate, NULL,
-                model.layers[il].ffn_down, NULL, NULL,
+                model.layers[il].ffn_up, NULL, NULL,
+                model.layers[il].ffn_gate, NULL, NULL,
+                model.layers[il].ffn_down, NULL, NULL, NULL,
                 LLM_FFN_SILU, LLM_FFN_PAR, il);
         cb(cur, "ffn_out", il);
 
@@ -181,10 +177,12 @@ llama_model_exaone4::graph<iswa>::graph(const llm_graph_params & params) :
     res->t_embd = cur;
 
     // lm_head
-    cur = build_lora_mm(model.output, cur);
+    cur = build_lora_mm(model.output, cur, model.output_s);
 
     cb(cur, "result_output", -1);
     res->t_logits = cur;
+
+    ggml_build_forward_expand(gf, cur);
 }
 
 // Explicit template instantiations

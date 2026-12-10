@@ -23,10 +23,6 @@ void llama_model_llama4::load_arch_hparams(llama_model_loader & ml) {
         ml.get_key(LLM_KV_ROPE_FREQ_BASE_SWA, hparams.rope_freq_base_train_swa, false);
     }
 
-    for (uint32_t il = 0; il < hparams.n_layer_all; ++il) {
-        hparams.rope_pattern[il] = (il + 1) % hparams.n_no_rope_layer_step != 0;
-    }
-
     switch (hparams.n_expert) {
         case 0: {
             // MobileLLM (no MoE)
@@ -99,14 +95,14 @@ void llama_model_llama4::load_arch_tensors(llama_model_loader &) {
 
 std::unique_ptr<llm_graph_context> llama_model_llama4::build_arch_graph(const llm_graph_params & params) const {
     if (hparams.swa_type == LLAMA_SWA_TYPE_NONE) {
-        return std::make_unique<graph<false>>(params);
+        return std::make_unique<graph<false>>(*this, params);
     } else {
-        return std::make_unique<graph<true>>(params);
+        return std::make_unique<graph<true>>(*this, params);
     }
 }
 
 template <bool iswa>
-llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_graph_context(params) {
+llama_model_llama4::graph<iswa>::graph(const llama_model & model, const llm_graph_params & params) : llm_graph_context(params) {
     const int64_t n_embd_head = hparams.n_embd_head_v();
 
     GGML_ASSERT(n_embd_head == hparams.n_embd_head_k());
@@ -138,6 +134,8 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
     ggml_tensor * inp_out_ids = build_inp_out_ids();
 
     for (int il = 0; il < n_layer; ++il) {
+        const float freq_base_l  = model.get_rope_freq_base (cparams, il);
+        const float freq_scale_l = model.get_rope_freq_scale(cparams, il);
 
         ggml_tensor * inpSA = inpL;
 
@@ -153,13 +151,25 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
 
         // self-attention
         {
+            // rope freq factors for llama3; may return nullptr for llama2 and other models
+            ggml_tensor * rope_factors = model.get_rope_factors(cparams, il);
+
             // compute Q and K and RoPE them
             auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                     n_embd_head, n_head, n_head_kv, il);
 
             if (use_rope) {
-                Qcur = build_rope(Qcur, inp_pos, il);
-                Kcur = build_rope(Kcur, inp_pos, il);
+                Qcur = ggml_rope_ext(
+                        ctx0, Qcur, inp_pos, rope_factors,
+                        n_rot, rope_type, n_ctx_orig, freq_base_l, freq_scale_l,
+                        ext_factor, attn_factor, beta_fast, beta_slow
+                        );
+
+                Kcur = ggml_rope_ext(
+                        ctx0, Kcur, inp_pos, rope_factors,
+                        n_rot, rope_type, n_ctx_orig, freq_base_l, freq_scale_l,
+                        ext_factor, attn_factor, beta_fast, beta_slow
+                        );
             } else if (inp_attn_scale) {
                 Qcur = ggml_mul(ctx0, Qcur, inp_attn_scale);
             }
@@ -175,7 +185,7 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
                 cb(Kcur, "Kcur_normed", il);
             }
             cur = build_attn(inp_attn,
-                    model.layers[il].wo, model.layers[il].wo_b,
+                    model.layers[il].wo, model.layers[il].wo_b, model.layers[il].wo_s,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
             cb(cur, "attn_out", il);
         }
@@ -194,9 +204,9 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
             cb(cur, "ffn_norm", il);
 
             cur = build_ffn(cur,
-                    model.layers[il].ffn_up,   model.layers[il].ffn_up_b,
-                    model.layers[il].ffn_gate, model.layers[il].ffn_gate_b,
-                    model.layers[il].ffn_down, model.layers[il].ffn_down_b,
+                    model.layers[il].ffn_up,   model.layers[il].ffn_up_b,   NULL,
+                    model.layers[il].ffn_gate, model.layers[il].ffn_gate_b, NULL,
+                    model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
                     NULL,
                     LLM_FFN_SILU, LLM_FFN_PAR, il);
             cb(cur, "ffn_out", il);
@@ -220,9 +230,9 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
 
             // Shared experts
             ggml_tensor * shexp_out = build_ffn(ffn_inp_normed,
-                model.layers[il].ffn_up_shexp,   NULL,
-                model.layers[il].ffn_gate_shexp, NULL,
-                model.layers[il].ffn_down_shexp, NULL,
+                model.layers[il].ffn_up_shexp,   NULL, NULL,
+                model.layers[il].ffn_gate_shexp, NULL, NULL,
+                model.layers[il].ffn_down_shexp, NULL, NULL,
                 NULL,
                 LLM_FFN_SILU, LLM_FFN_PAR, il);
             cb(shexp_out, "ffn_moe_shexp", il);
@@ -249,10 +259,12 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
     res->t_embd = cur;
 
     // lm_head
-    cur = build_lora_mm(model.output, cur);
+    cur = build_lora_mm(model.output, cur, model.output_s);
 
     cb(cur, "result_output", -1);
     res->t_logits = cur;
+
+    ggml_build_forward_expand(gf, cur);
 }
 
 // Explicit template instantiations
