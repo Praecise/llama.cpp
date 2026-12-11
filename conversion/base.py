@@ -2644,6 +2644,9 @@ class TextModel(ModelBase):
         if chkhsh == "e913abe989292f72d64788716f362bb67b0e70798683e0bcd0e8cb016ee680a0":
             # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B
             res = "hyperclovax2"
+        if chkhsh == "01afdd8ef5978ceb978175f65f846c9773537eeb4ae45ab9c5242bd8bf2224a6":
+            # ref: https://huggingface.co/BILGEM-AI/Bilge-9B-base
+            res = "bilge"
 
         if res is None:
             logger.warning("\n")
