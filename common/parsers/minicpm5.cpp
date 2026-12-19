@@ -78,9 +78,15 @@ common_chat_params common_chat_params_init_minicpm5(const common_chat_template &
                     if (prop.schema->may_be_string()) {
                         value_parser = string_value;
                     } else {
-                        value_parser = p.tool_arg_json_value(
-                                p.schema(p.json(), "tool-" + std::to_string(tool_index) + "-arg-" + std::to_string(param_index) + "-schema", doc, *prop.schema)
-                            ) + p.tool_arg_close(p.literal("</param>"));
+                        // The template writes a list or object value as the template engine prints it,
+                        // which is Python-style (['a', 'b'], True, None), and the model answers the same
+                        // way. Both spellings are read; either becomes JSON in the call's arguments.
+                        value_parser = p.choice({
+                                p.tool_arg_json_value(
+                                    p.schema(p.json(), "tool-" + std::to_string(tool_index) + "-arg-" + std::to_string(param_index) + "-schema", doc, *prop.schema)
+                                ) + p.tool_arg_close(p.literal("</param>")),
+                                p.tool_arg_value(p.python_value()) + p.tool_arg_close(p.literal("</param>")),
+                            });
                     }
 
                     arg_rules.push_back(p.tool_arg(
