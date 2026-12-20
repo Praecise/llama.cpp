@@ -8581,6 +8581,27 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
             .expect_tool_calls({ { "python", R"#({"code": "print('x')"})#", {} } })
             .run();
 
+        // A list value arrives as the template prints it (Python-style) or as JSON.
+        {
+            common_chat_tool compare_tool{
+                /* .name = */ "compare",
+                /* .description = */ "compare symbols",
+                /* .parameters = */ R"({"type": "object", "properties": {"symbols": {"type": "array", "items": {"type": "string"}}, "period": {"type": "string"}, "limit": {"type": "integer"}, "strict": {"type": "boolean"}}, "required": ["symbols"]})",
+            };
+            tst.test(R"(<function name="compare"><param name="symbols">['NVDA', 'AMD', 'AVGO']</param><param name="period">1mo</param></function>)")
+                .enable_thinking(false)
+                .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
+                .tools({ compare_tool })
+                .expect_tool_calls({ { "compare", R"#({"symbols": ["NVDA", "AMD", "AVGO"], "period": "1mo"})#", {} } })
+                .run();
+            tst.test(R"(<function name="compare"><param name="symbols">["NVDA", "AMD"]</param><param name="limit">3</param><param name="strict">True</param></function>)")
+                .enable_thinking(false)
+                .reasoning_format(COMMON_REASONING_FORMAT_AUTO)
+                .tools({ compare_tool })
+                .expect_tool_calls({ { "compare", R"#({"symbols": ["NVDA", "AMD"], "limit": 3, "strict": true})#", {} } })
+                .run();
+        }
+
         // CDATA lets a string value carry characters that would otherwise close the tag.
         tst.test(R"(<function name="html"><param name="markup"><![CDATA[<a href="/x">hi</a> </param>]]></param></function>)")
             .enable_thinking(false)
