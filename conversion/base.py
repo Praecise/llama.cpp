@@ -2019,6 +2019,13 @@ class TextModel(ModelBase):
                 or "patch_merger." in name or "patch_merge_mlp." in name:
             return None
 
+        # ovis
+        name, gen = item
+        if name.startswith(("visual_tokenizer.", "vte.")):
+            return None
+        if name.startswith("llm."):
+            item = name.removeprefix("llm."), gen
+
         return super().filter_tensors(item)
 
     def set_vocab(self):

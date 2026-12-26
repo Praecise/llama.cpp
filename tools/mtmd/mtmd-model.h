@@ -1478,6 +1478,8 @@ struct mtmd_model {
     ggml_tensor * mm_pool_o_b = nullptr;
     ggml_tensor * mm_tok_embd = nullptr;
 
+    ggml_tensor * mm_visual_embd = nullptr; // ovis2.5: embeddings of the visual vocabulary
+
     // mimo-audio-tokenizer: post-transformer downsample + RVQ codebook
     // higgs-audio: depthwise downsample conv of the projector
     ggml_tensor * downsample_conv_w = nullptr;

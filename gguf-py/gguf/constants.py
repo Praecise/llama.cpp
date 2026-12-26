@@ -1313,6 +1313,7 @@ class MODEL_TENSOR(IntEnum):
     V_MM_POST_NORM       = auto()
     V_MM_MID_NORM        = auto() # granite docling
     V_MM_POS_EMBD        = auto() # granite docling
+    V_MM_VISUAL_EMBD     = auto() # ovis2.5
     V_MM_TOK_EMBD        = auto() # molmo2
     V_MM_POOL_Q          = auto() # molmo2
     V_MM_POOL_K          = auto() # molmo2
@@ -2410,6 +2411,7 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
     MODEL_TENSOR.V_MM_POST_NORM:            "mm.post_norm",
     MODEL_TENSOR.V_MM_MID_NORM:             "mm.mid_norm",
     MODEL_TENSOR.V_MM_POS_EMBD:             "mm.position_embd",
+    MODEL_TENSOR.V_MM_VISUAL_EMBD:          "mm.visual_embd",
     MODEL_TENSOR.V_MM_TOK_EMBD:             "mm.token_embd",
     MODEL_TENSOR.V_MM_POOL_Q:               "mm.pool.q",
     MODEL_TENSOR.V_MM_POOL_K:               "mm.pool.k",
@@ -2925,6 +2927,7 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
         MODEL_TENSOR.V_MM_POST_NORM,
         MODEL_TENSOR.V_MM_MID_NORM,
         MODEL_TENSOR.V_MM_POS_EMBD,
+        MODEL_TENSOR.V_MM_VISUAL_EMBD,
         MODEL_TENSOR.V_MM_TOK_EMBD,
         MODEL_TENSOR.V_MM_POOL_Q,
         MODEL_TENSOR.V_MM_POOL_K,
@@ -8530,6 +8533,7 @@ class VisionProjectorType:
     GRANITE_DOCLING = "granite_docling"
     GOT_OCR2 = "got_ocr2"
     MOLMO2 = "molmo2"
+    OVIS2_5 = "ovis2_5"
     MUSE_GLIMMER   = "muse-glimmer"
     MUSE_GLIMMER_1_5 = "muse-glimmer-1.5"
     COHERE2V       = "cohere2v"

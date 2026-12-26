@@ -1333,6 +1333,17 @@ struct mtmd_model_loader {
 
                         hparams.set_warmup_n_tokens(28*28); // avoid OOM on warmup
                     } break;
+                case PROJECTOR_TYPE_OVIS2_5:
+                    {
+                        hparams.rope_theta = 10000.0f;
+                        hparams.image_resize_algo = RESIZE_ALGO_BILINEAR;
+                        hparams.image_resize_pad = PAD_NONE;
+                        hparams.image_round_half_even = true;
+                        get_u32(KEY_SPATIAL_MERGE_SIZE, hparams.n_merge);
+                        // 448x448 to 1792x1792 pixels
+                        hparams.set_limit_image_tokens(196, 3136);
+                        hparams.set_warmup_n_tokens(32*32); // avoid OOM on warmup
+                    } break;
                 case PROJECTOR_TYPE_MOLMO2:
                     {
                         get_u32(KEY_PROJ_SCALE_FACTOR, hparams.n_merge);
@@ -2599,6 +2610,14 @@ struct mtmd_model_loader {
             case PROJECTOR_TYPE_IDEFICS3:
                 {
                     model.mm_fc_w = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                } break;
+            case PROJECTOR_TYPE_OVIS2_5:
+                {
+                    model.mm_fc_w        = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                    model.mm_post_norm_w = get_tensor(mtmd_format(TN_MM_POST_NORM, "weight"));
+                    model.mm_post_norm_b = get_tensor(mtmd_format(TN_MM_POST_NORM, "bias"));
+                    model.mm_visual_embd = get_tensor(TN_MM_VISUAL_EMBD);
+                    model.mm_tok_embd    = get_tensor(mtmd_format(TN_MM_TOK_EMBD, "weight"));
                 } break;
             case PROJECTOR_TYPE_MOLMO2:
                 {
@@ -5424,6 +5443,12 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
             {
                 n_patches += 2; // for BOI and EOI token embeddings
             } break;
+        case PROJECTOR_TYPE_OVIS2_5:
+            {
+                // the start and end embeddings are around the merged patches
+                const int side = params.patch_size * params.n_merge;
+                n_patches = (img->nx() / side) * (img->ny() / side) + 2;
+            } break;
         case PROJECTOR_TYPE_MOLMO2:
             {
                 const mtmd_molmo2_layout layout(img->nx() / params.patch_size, params.preproc_overlap_patches,
@@ -5746,6 +5771,8 @@ int mtmd_model::n_mmproj_embd() const {
             return qf_proj_blocks.size() * hparams.projection_dim;
         case PROJECTOR_TYPE_MOLMO2:
             return mm_2_w->ne[1];
+        case PROJECTOR_TYPE_OVIS2_5:
+            return mm_tok_embd->ne[0];
         case PROJECTOR_TYPE_GRANITE_DOCLING:
             // main embedding + deepstack
             return mm_2_w->ne[1] * (1 + n_deepstack_layers);

@@ -180,6 +180,7 @@
 #define TN_MM_DOWN         "mm.down.%s"
 #define TN_MM_POST_NORM    "mm.post_norm.%s"
 #define TN_MM_MID_NORM     "mm.mid_norm.%s"         // granite docling
+#define TN_MM_VISUAL_EMBD  "mm.visual_embd.weight"  // ovis2.5
 #define TN_MM_TOK_EMBD     "mm.token_embd.%s"       // molmo2
 #define TN_MM_POOL_Q       "mm.pool.q.%s"           // molmo2
 #define TN_MM_POOL_K       "mm.pool.k.%s"           // molmo2
@@ -654,6 +655,7 @@ enum projector_type {
     PROJECTOR_TYPE_GRANITE_DOCLING,
     PROJECTOR_TYPE_GOT_OCR2,
     PROJECTOR_TYPE_MOLMO2,
+    PROJECTOR_TYPE_OVIS2_5,
     PROJECTOR_TYPE_MIMO_AUDIO,
     PROJECTOR_TYPE_QWEN3TTS_SPKENC,
     PROJECTOR_TYPE_QWEN3TTS_GEN,
@@ -767,6 +769,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_GRANITE_DOCLING,   "granite_docling"},
     { PROJECTOR_TYPE_GOT_OCR2,          "got_ocr2"},
     { PROJECTOR_TYPE_MOLMO2,            "molmo2"},
+    { PROJECTOR_TYPE_OVIS2_5,           "ovis2_5"},
     { PROJECTOR_TYPE_MIMO_AUDIO,        "mimo_audio"},
     { PROJECTOR_TYPE_PARAKEET,          "parakeet"},
     { PROJECTOR_TYPE_QWEN3TTS_SPKENC,   "qwen3tts_spkenc"},

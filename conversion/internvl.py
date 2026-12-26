@@ -8,8 +8,8 @@ if TYPE_CHECKING:
 from .base import MmprojModel, ModelBase, gguf
 
 
-@ModelBase.register("InternVisionModel", "InternVLForConditionalGeneration")
-@ModelBase.example("OpenGVLab/InternVL3-2B", "OpenGVLab/InternVL2_5-1B", "OpenGVLab/InternVL3_5-GPT-OSS-20B-A4B-Preview-HF")
+@ModelBase.register("InternVisionModel", "InternVLForConditionalGeneration", "QianfanOCRVisionModel")
+@ModelBase.example("OpenGVLab/InternVL3-2B", "OpenGVLab/InternVL2_5-1B", "OpenGVLab/InternVL3_5-GPT-OSS-20B-A4B-Preview-HF", "baidu/Qianfan-OCR")
 class InternVisionModel(MmprojModel):
 
     min_dynamic_tiles: int = 0

@@ -1215,6 +1215,11 @@ struct mtmd_context {
                     img_end = "<end_of_image>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
+            case PROJECTOR_TYPE_OVIS2_5:
+                {
+                    // the start and end embeddings are part of the image embeddings
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(models.v.get());
+                } break;
             case PROJECTOR_TYPE_MOLMO2:
                 {
                     // the start, end and column tokens are part of the image embeddings
