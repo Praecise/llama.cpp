@@ -567,6 +567,10 @@ struct llama_layer {
     struct ggml_tensor * visexp_ffn_gate  = nullptr;
     struct ggml_tensor * visexp_ffn_down  = nullptr;
     struct ggml_tensor * visexp_ffn_up    = nullptr;
+    struct ggml_tensor * visexp_ffn_gate_inp  = nullptr;
+    struct ggml_tensor * visexp_ffn_gate_exps = nullptr;
+    struct ggml_tensor * visexp_ffn_down_exps = nullptr;
+    struct ggml_tensor * visexp_ffn_up_exps   = nullptr;
 
     // xIELU activation parameters for Apertus
     struct ggml_tensor * ffn_act_alpha_n = nullptr;

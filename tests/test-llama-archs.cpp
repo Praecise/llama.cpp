@@ -668,6 +668,11 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     // summing to n_rot / 2 (n_rot is 64 in this fixture)
     if (arch == LLM_ARCH_BAILINGMOE3) {
         ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({8, 12, 12, 0}));
+    } else if (arch == LLM_ARCH_ERNIE4_5_VL_MOE) {
+        // [h, w, t]
+        ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({11, 11, 10, 0}));
+        ms.add_kv(LLM_KV_EXPERT_VISION_FEED_FORWARD_LENGTH, uint32_t(48));
+        ms.add_kv(LLM_KV_EXPERT_VISION_TOKEN_IDS, std::vector<int32_t>({5, 6, 7}));
     } else if (arch == LLM_ARCH_HY_V4_FLASH) {
         // the published files carry the VL sections, so the text model runs the M-RoPE path
         ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({12, 10, 10, 0}));
@@ -1366,6 +1371,7 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_BEAM:
         case LLM_ARCH_ERNIE4_5:
         case LLM_ARCH_ERNIE4_5_MOE:
+        case LLM_ARCH_ERNIE4_5_VL_MOE:
         case LLM_ARCH_HUNYUAN_MOE:
         case LLM_ARCH_HUNYUAN_IMAGE3:
         case LLM_ARCH_HY_V3:

@@ -2607,6 +2607,21 @@ struct llama_model_ernie4_5_moe : public llama_model_ernie4_5 {
     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
 };
 
+struct llama_model_ernie4_5_vl_moe : public llama_model_ernie4_5 {
+    llama_model_ernie4_5_vl_moe(const struct llama_model_params & params) : llama_model_ernie4_5(params) {}
+
+    std::vector<int32_t> vision_token_ids; // text tokens that use the vision experts, e.g. the ones around an image
+
+    void load_arch_hparams(llama_model_loader & ml) override;
+    void load_arch_tensors(llama_model_loader & ml) override;
+
+    struct graph : public llm_graph_context {
+        graph(const llm_graph_params & params);
+    };
+
+    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+};
+
 struct llama_model_paddleocr : public llama_model_ernie4_5 {
     llama_model_paddleocr(const struct llama_model_params & params) : llama_model_ernie4_5(params) {}
     // reuse load_arch_hparams and load_arch_tensors from llama_model_ernie4_5

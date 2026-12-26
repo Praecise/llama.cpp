@@ -815,6 +815,10 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
             {
                 builder = std::make_unique<mtmd_graph_magevl>(ctx, img);
             } break;
+        case PROJECTOR_TYPE_ERNIE45VL:
+            {
+                builder = std::make_unique<mtmd_graph_ernie45vl>(ctx, img);
+            } break;
         case PROJECTOR_TYPE_SENSENOVA_U1:
             {
                 builder = std::make_unique<mtmd_graph_sensenova_u1>(ctx, img);

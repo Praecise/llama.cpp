@@ -157,6 +157,157 @@ class Ernie4_5MoeModel(Ernie4_5Model):
                 raise ValueError(f"Unprocessed experts: {experts}")
 
 
+@ModelBase.register("Ernie4_5_VLMoeForConditionalGeneration", "Ernie4_5_VL_MoeForConditionalGeneration")
+@ModelBase.example("baidu/ERNIE-4.5-VL-28B-A3B-PT", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking")
+class Ernie4_5VLMoeModel(Ernie4_5Model):
+    model_arch = gguf.MODEL_ARCH.ERNIE4_5_VL_MOE
+
+    # the first half of the experts sees text, the second half images and videos
+    _EXPERT_TENSORS = (
+        {
+            "gate_proj": gguf.MODEL_TENSOR.FFN_GATE_EXP,
+            "down_proj": gguf.MODEL_TENSOR.FFN_DOWN_EXP,
+            "up_proj":   gguf.MODEL_TENSOR.FFN_UP_EXP,
+        },
+        {
+            "gate_proj": gguf.MODEL_TENSOR.VISEXP_GATE_EXPS,
+            "down_proj": gguf.MODEL_TENSOR.VISEXP_DOWN_EXPS,
+            "up_proj":   gguf.MODEL_TENSOR.VISEXP_UP_EXPS,
+        },
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        n_text, n_vision = self.hparams["moe_num_experts"]
+        if n_text != n_vision:
+            raise ValueError(f"the text and vision expert counts must match, got {n_text} and {n_vision}")
+        self.n_expert = n_text
+        self._experts: dict[tuple[int, int, str], dict[int, Tensor]] = {}
+
+    def set_gguf_parameters(self):
+        super().set_gguf_parameters()
+        n_ff_text, n_ff_vision = self.hparams["moe_intermediate_size"]
+        starts = set(self.hparams["moe_layer_start_index"])
+        if len(starts) != 1:
+            raise ValueError(f"the text and vision experts must start at the same layer, got {starts}")
+        self.gguf_writer.add_expert_count(self.n_expert)
+        self.gguf_writer.add_expert_used_count(self.hparams["moe_k"])
+        self.gguf_writer.add_interleave_moe_layer_step(self.hparams["moe_layer_interval"])
+        self.gguf_writer.add_leading_dense_block_count(starts.pop())
+        self.gguf_writer.add_expert_feed_forward_length(n_ff_text)
+        self.gguf_writer.add_expert_vision_feed_forward_length(n_ff_vision)
+        self.gguf_writer.add_expert_vision_token_ids([
+            self.hparams[f"{kind}_{side}_token_id"] for kind in ("image", "video") for side in ("start", "end")
+        ])
+        n_shared = self.hparams["moe_num_shared_experts"]
+        self.gguf_writer.add_expert_shared_count(n_shared)
+        self.gguf_writer.add_expert_shared_feed_forward_length(n_ff_text * n_shared)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        if "resampler_model." in item[0]:
+            return None
+        return super().filter_tensors(item)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if name == "lm_head.weight" and self.hparams.get("tie_word_embeddings"):
+            return
+
+        # the router of the original checkpoint is [hidden_size, n_expert]
+        if name.endswith((".mlp.gate.weight", ".mlp.gate.weight_1")):
+            tensor = gguf.MODEL_TENSOR.VISEXP_GATE_INP if name.endswith("_1") else gguf.MODEL_TENSOR.FFN_GATE_INP
+            if data_torch.shape != (self.hparams["hidden_size"], self.n_expert):
+                raise ValueError(f"unexpected router shape {tuple(data_torch.shape)}")
+            yield self.format_tensor_name(tensor, bid), data_torch.T
+            return
+
+        if name.endswith(".e_score_correction_bias"):
+            if data_torch.shape != (2, self.n_expert):
+                raise ValueError(f"unexpected router bias shape {tuple(data_torch.shape)}")
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.FFN_EXP_PROBS_B, bid, ".bias"), data_torch[0]
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.FFN_EXP_PROBS_B_VL, bid, ".bias"), data_torch[1]
+            return
+
+        if (match := re.search(r"\.mlp\.experts\.(\d+)\.(\w+)\.weight$", name)) is not None:
+            assert bid is not None
+            group, idx = divmod(int(match[1]), self.n_expert)
+            key = (bid, group, match[2])
+            experts = self._experts.setdefault(key, {})
+            experts[idx] = data_torch
+            if len(experts) == self.n_expert:
+                del self._experts[key]
+                yield (
+                    self.format_tensor_name(self._EXPERT_TENSORS[group][match[2]], bid),
+                    torch.stack([experts[i] for i in range(self.n_expert)], dim=0),
+                )
+            return
+
+        yield from super().modify_tensors(data_torch, name, bid)
+
+    def prepare_tensors(self):
+        super().prepare_tensors()
+        if self._experts:
+            raise ValueError(f"Unprocessed experts: {list(self._experts)}")
+
+
+@ModelBase.register("Ernie4_5_VLMoeForConditionalGeneration", "Ernie4_5_VL_MoeForConditionalGeneration")
+@ModelBase.example("baidu/ERNIE-4.5-VL-28B-A3B-PT", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking")
+class Ernie4_5VLVisionModel(MmprojModel):
+    _RESAMPLER = {
+        "spatial_linear.0":  "mm.0",
+        "spatial_linear.2":  "mm.2",
+        "spatial_linear.3":  "mm.3",
+        "temporal_linear.0": "mm.4",
+        "temporal_linear.2": "mm.6",
+        "temporal_linear.3": "mm.7",
+        "mlp":               "mm.8",
+        "after_norm":        "mm.post_norm",
+    }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        assert self.hparams_vision is not None
+        hparams = self.hparams_vision
+        hparams["num_attention_heads"] = hparams["num_heads"]
+        hparams["num_hidden_layers"] = hparams["depth"]
+        hparams["intermediate_size"] = int(hparams["hidden_size"] * hparams["mlp_ratio"])
+        hparams["image_size"] = hparams.get("image_size", 560)
+
+    def set_gguf_parameters(self):
+        super().set_gguf_parameters()
+        assert self.hparams_vision is not None
+        if self.hparams_vision["hidden_act"] != "quick_gelu" or self.global_config["temporal_conv_size"] != 2:
+            raise ValueError("unsupported ERNIE 4.5 VL vision config")
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.ERNIE45VL)
+        self.gguf_writer.add_vision_attention_layernorm_eps(self.hparams_vision.get("rms_norm_eps", 1e-6))
+        self.gguf_writer.add_vision_spatial_merge_size(self.hparams_vision["spatial_merge_size"])
+        self.gguf_writer.add_vision_min_pixels(int(self.preprocessor_config["min_pixels"]))
+        self.gguf_writer.add_vision_max_pixels(int(self.preprocessor_config["max_pixels"]))
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        name = name.removeprefix("model.")
+        if not name.startswith(("vision_model.", "resampler_model.")):
+            return None
+        return super().filter_tensors((name, gen))
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if name.startswith("resampler_model."):
+            module, suffix = name.removeprefix("resampler_model.").rsplit(".", 1)
+            yield f"{self._RESAMPLER[module]}.{suffix}", data_torch
+            return
+
+        name = name.replace("vision_model.ln.", "vision_model.merger.ln_q.").replace("vision_model.", "visual.")
+        if name == "visual.patch_embed.proj.weight":
+            # a linear layer over the flattened [channel, height, width] patch
+            assert self.hparams_vision is not None
+            patch_size = self.hparams_vision["patch_size"]
+            data_torch = data_torch.reshape(-1, 3, patch_size, patch_size)
+
+        yield from super().modify_tensors(data_torch, name, bid)
+
+
 @ModelBase.register("PaddleOCRVLForConditionalGeneration")
 @ModelBase.example("PaddlePaddle/PaddleOCR-VL")
 class PaddleOCRModel(Ernie4_5Model):

@@ -430,6 +430,9 @@ struct llama_hparams {
     uint32_t ple_eos_token_id    = 0;
     // the id the PLE hash stands in at image positions; 0 makes the loader fall back to EOS
     uint32_t ple_image_token_id  = 0;
+
+    // experts that only see image and video tokens
+    uint32_t n_ff_exp_vision = 0;
     // the id the KV cells record at embedding (image) positions for the n-gram history; LLAMA_TOKEN_NULL = none
     llama_token ple_embd_token   = LLAMA_TOKEN_NULL;
     // hash constant sets, stored back to back: 1 shared by all PLE layers (qwen4exp), or 1 per PLE layer in layer order (deepseek41)

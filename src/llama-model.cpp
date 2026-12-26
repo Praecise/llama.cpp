@@ -334,6 +334,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
             return new llama_model_ernie4_5(params);
         case LLM_ARCH_ERNIE4_5_MOE:
             return new llama_model_ernie4_5_moe(params);
+        case LLM_ARCH_ERNIE4_5_VL_MOE:
+            return new llama_model_ernie4_5_vl_moe(params);
         case LLM_ARCH_PADDLEOCR:
             return new llama_model_paddleocr(params);
         case LLM_ARCH_HUNYUAN_MOE:
@@ -4220,6 +4222,10 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_QWEN3TTS:
         case LLM_ARCH_QWEN3OMNITALKER:
             return LLAMA_ROPE_TYPE_IMROPE;
+
+        // the graph applies one NORM rope per axis
+        case LLM_ARCH_ERNIE4_5_VL_MOE:
+            return LLAMA_ROPE_TYPE_MROPE;
 
         case LLM_ARCH_GLM4:
             return model->hparams.use_mrope() ? LLAMA_ROPE_TYPE_MROPE : LLAMA_ROPE_TYPE_NORM;

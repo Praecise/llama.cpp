@@ -764,6 +764,16 @@ struct mtmd_model_loader {
                             LOG_WRN("%s: more info: https://github.com/ggml-org/llama.cpp/issues/16842\n\n", __func__);
                         }
                     } break;
+                case PROJECTOR_TYPE_ERNIE45VL:
+                    {
+                        hparams.image_resize_algo = RESIZE_ALGO_BICUBIC;
+                        hparams.image_resize_pad  = PAD_NONE;
+                        hparams.image_round_half_even = true; // smart_resize uses Python round()
+                        get_u32(KEY_SPATIAL_MERGE_SIZE, hparams.n_merge);
+                        get_u32(KEY_IMAGE_MIN_PIXELS, hparams.image_min_pixels);
+                        get_u32(KEY_IMAGE_MAX_PIXELS, hparams.image_max_pixels);
+                        hparams.set_warmup_n_tokens(46*46); // avoid OOM on warmup
+                    } break;
                 case PROJECTOR_TYPE_MAGEVL:
                     {
                         hparams.ffn_op = FFN_GELU_ERF;
@@ -2233,6 +2243,25 @@ struct mtmd_model_loader {
                     model.mm_0_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "bias"));
                     model.mm_1_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
                     model.mm_1_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"));
+                } break;
+            case PROJECTOR_TYPE_ERNIE45VL:
+                {
+                    // spatial merge: 0, 2 and norm 3; temporal merge: 4, 6 and norm 7; projection: 8
+                    model.mm_0_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "weight"));
+                    model.mm_0_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "bias"));
+                    model.mm_1_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
+                    model.mm_1_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"));
+                    model.mm_2_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "weight"));
+                    model.mm_2_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "bias"));
+                    model.mm_3_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 4, "weight"));
+                    model.mm_3_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 4, "bias"));
+                    model.mm_4_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 6, "weight"));
+                    model.mm_4_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 6, "bias"));
+                    model.mm_5_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 7, "weight"));
+                    model.mm_5_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 7, "bias"));
+                    model.mm_6_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 8, "weight"));
+                    model.mm_6_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 8, "bias"));
+                    model.mm_post_norm_w = get_tensor(mtmd_format(TN_MM_POST_NORM, "weight"));
                 } break;
             case PROJECTOR_TYPE_MAGEVL:
                 {
@@ -5145,6 +5174,7 @@ int mtmd_model::n_output_tokens_x(const mtmd_image_f32 * img, bool is_video) con
         case PROJECTOR_TYPE_QWEN25VL:
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
+        case PROJECTOR_TYPE_ERNIE45VL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5187,6 +5217,7 @@ int mtmd_model::n_output_tokens_y(const mtmd_image_f32 * img, bool is_video) con
         case PROJECTOR_TYPE_QWEN25VL:
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
+        case PROJECTOR_TYPE_ERNIE45VL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5305,6 +5336,7 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
         case PROJECTOR_TYPE_QWEN25VL:
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
+        case PROJECTOR_TYPE_ERNIE45VL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5714,6 +5746,8 @@ int mtmd_model::n_mmproj_embd() const {
             return mm_model_mlp_3_w->ne[1];
         case PROJECTOR_TYPE_MINIMAX_M3:
             return mm_merger_fc2_b->ne[0];
+        case PROJECTOR_TYPE_ERNIE45VL:
+            return mm_6_b->ne[0];
         case PROJECTOR_TYPE_MUSE_GLIMMER:
         case PROJECTOR_TYPE_MUSE_GLIMMER_1_5:
         case PROJECTOR_TYPE_INKLING2V:

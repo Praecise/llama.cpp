@@ -768,6 +768,12 @@ class GGUFWriter:
     def add_expert_shared_feed_forward_length(self, length: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_SHARED_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
 
+    def add_expert_vision_feed_forward_length(self, length: int) -> None:
+        self.add_uint32(Keys.LLM.EXPERT_VISION_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
+
+    def add_expert_vision_token_ids(self, ids: Sequence[int]) -> None:
+        self.add_array(Keys.LLM.EXPERT_VISION_TOKEN_IDS.format(arch=self.arch), ids)
+
     def add_expert_chunk_feed_forward_length(self, length: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_CHUNK_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
 

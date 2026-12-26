@@ -1419,6 +1419,7 @@ struct mtmd_context {
                     image_preproc = std::make_unique<mtmd_image_preprocessor_glm5v>(models.v.get());
                 } break;
             case PROJECTOR_TYPE_PADDLEOCR:
+            case PROJECTOR_TYPE_ERNIE45VL:
                 {
                     // <|IMAGE_START|> ... (image embeddings) ... <|IMAGE_END|>
                     img_beg = "<|IMAGE_START|>";

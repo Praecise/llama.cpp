@@ -82,6 +82,7 @@ add_library(mtmd
             models/minimax-m3.cpp
             models/qwen3vl.cpp
             models/magevl.cpp
+            models/ernie45vl.cpp
             models/lfm3vl.cpp
             models/lfm3a.cpp
             models/lfm3a-gen.cpp
