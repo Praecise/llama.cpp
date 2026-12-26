@@ -10,6 +10,11 @@ from .base import ModelBase, TextModel, gguf
 class Dory2Model(TextModel):
     model_arch = gguf.MODEL_ARCH.DORY2
 
+    def load_tokenizer(self):
+        # AutoTokenizer reads the model config, and transformers refuses its layer types
+        from transformers import PreTrainedTokenizerFast
+        return PreTrainedTokenizerFast(tokenizer_file=str(self.dir_model / "tokenizer.json"))
+
     def set_vocab(self):
         self._set_vocab_gpt2()
 

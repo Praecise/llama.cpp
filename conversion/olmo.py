@@ -74,6 +74,10 @@ class Olmo2Model(TextModel):
 class OlmoHybridModel(TextModel):
     model_arch = gguf.MODEL_ARCH.OLMO_HYBRID
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._convs: dict[int, dict[str, Tensor]] = {}
+
     def set_gguf_parameters(self):
         super().set_gguf_parameters()
         hp = self.hparams
@@ -105,8 +109,12 @@ class OlmoHybridModel(TextModel):
             yield self.format_tensor_name(T.SSM_A, bid, ""), -torch.exp(data_torch.float())
         elif leaf == "linear_attn.dt_bias":
             yield self.format_tensor_name(T.SSM_DT, bid, ".bias"), data_torch
-        elif leaf == "linear_attn.conv1d.weight":
-            yield self.format_tensor_name(T.SSM_CONV1D, bid), data_torch.squeeze(1)
+        elif leaf in ("linear_attn.q_conv1d.weight", "linear_attn.k_conv1d.weight", "linear_attn.v_conv1d.weight"):
+            # one depthwise convolution over the concatenated q, k and v
+            convs = self._convs.setdefault(bid, {})
+            convs[leaf[len("linear_attn.")]] = data_torch.squeeze(1)
+            if len(convs) == 3:
+                yield self.format_tensor_name(T.SSM_CONV1D, bid), torch.cat([convs[p] for p in "qkv"], dim=0)
         else:
             # post_attention_layernorm is the norm before the MLP in a linear layer, and after the attention in the others
             tensor = {
