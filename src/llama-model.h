@@ -116,7 +116,7 @@ enum llm_type {
     LLM_TYPE_10B_128x3_66B,
     LLM_TYPE_57B_A14B,
     LLM_TYPE_816B_A42B,
-    LLM_TYPE_78B_A3_5B,  // Kolibri1
+    LLM_TYPE_78B_A3_5B,  // Bienenelfe1
     LLM_TYPE_17B_16E, // llama4 Scout
     LLM_TYPE_17B_128E, // llama4 Maverick
     LLM_TYPE_A13B,
@@ -156,6 +156,7 @@ enum llm_type {
     LLM_TYPE_355B_A32B, // GLM-4.5
     LLM_TYPE_397B_A17B, // Qwen3.5
     LLM_TYPE_685B_A37B, // DeepSeek V3.2
+    LLM_TYPE_688B_A33B, // A.X-K2
     LLM_TYPE_744B_A40B, // GLM-5
     LLM_TYPE_2_8T_A50B, // Kimi-K3
     LLM_TYPE_320B_A18B, // GLM-5.3-Flash
@@ -293,7 +294,12 @@ struct llama_layer {
     struct ggml_tensor * attn_sub_norm   = nullptr;
     struct ggml_tensor * attn_post_norm  = nullptr;
     struct ggml_tensor * ffn_sub_norm    = nullptr;
+    struct ggml_tensor * attn_norm_gate_a = nullptr; // axk2
+    struct ggml_tensor * attn_norm_gate_b = nullptr; // axk2
     struct ggml_tensor * attn_norm_cross = nullptr;
+    struct ggml_tensor * attn_norm_cross_b = nullptr;
+    struct ggml_tensor * attn_q_norm_cross = nullptr;
+    struct ggml_tensor * attn_k_norm_cross = nullptr;
     struct ggml_tensor * attn_norm_enc   = nullptr;
     struct ggml_tensor * ssm_norm        = nullptr;
     struct ggml_tensor * ssm_dt_norm     = nullptr;
@@ -323,6 +329,10 @@ struct llama_layer {
     struct ggml_tensor * wk_cross  = nullptr;
     struct ggml_tensor * wv_cross  = nullptr;
     struct ggml_tensor * wo_cross  = nullptr;
+    struct ggml_tensor * wq_cross_b = nullptr;
+    struct ggml_tensor * wk_cross_b = nullptr;
+    struct ggml_tensor * wv_cross_b = nullptr;
+    struct ggml_tensor * wo_cross_b = nullptr;
     struct ggml_tensor * wq_enc    = nullptr;
     struct ggml_tensor * wk_enc    = nullptr;
     struct ggml_tensor * wv_enc    = nullptr;
@@ -342,6 +352,8 @@ struct llama_layer {
     // normalization
     struct ggml_tensor * ffn_norm         = nullptr;
     struct ggml_tensor * ffn_norm_b       = nullptr;
+    struct ggml_tensor * ffn_norm_gate_a  = nullptr; // axk2
+    struct ggml_tensor * ffn_norm_gate_b  = nullptr; // axk2
     struct ggml_tensor * ffn_post_norm    = nullptr;
     struct ggml_tensor * ffn_post_norm_1  = nullptr; // gemma4
     struct ggml_tensor * ffn_post_norm_2  = nullptr; // gemma4
@@ -527,6 +539,11 @@ struct llama_layer {
     // openai-moe
     struct ggml_tensor * attn_sinks = nullptr;
 
+    // quark
+    struct ggml_tensor * attn_value_res_z      = nullptr;
+    struct ggml_tensor * attn_value_res_lambda = nullptr;
+    struct ggml_tensor * local_mix             = nullptr;
+
     // DeepSeek-V4
     struct ggml_tensor * attn_kv_norm = nullptr;
     struct ggml_tensor * hc_attn_fn   = nullptr;
@@ -550,6 +567,10 @@ struct llama_layer {
     struct ggml_tensor * visexp_ffn_gate  = nullptr;
     struct ggml_tensor * visexp_ffn_down  = nullptr;
     struct ggml_tensor * visexp_ffn_up    = nullptr;
+    struct ggml_tensor * visexp_ffn_gate_inp  = nullptr;
+    struct ggml_tensor * visexp_ffn_gate_exps = nullptr;
+    struct ggml_tensor * visexp_ffn_down_exps = nullptr;
+    struct ggml_tensor * visexp_ffn_up_exps   = nullptr;
 
     // xIELU activation parameters for Apertus
     struct ggml_tensor * ffn_act_alpha_n = nullptr;
@@ -642,6 +663,7 @@ struct llama_layer {
 
     // metis16 per-pass hyper-connection mixes, attention pass LoRA, expert route embeddings
     struct ggml_tensor * hc_attn_mix         = nullptr;
+    struct ggml_tensor * hc_moe_read         = nullptr;
     struct ggml_tensor * hc_attn_read        = nullptr;
     struct ggml_tensor * hc_attn_write       = nullptr;
     struct ggml_tensor * hc_ffn_mix          = nullptr;
@@ -910,6 +932,7 @@ struct llama_model {
 
     // DeepSeek-V4
     struct ggml_tensor * hc_head_fn    = nullptr;
+    struct ggml_tensor * hc_head_read  = nullptr;
     struct ggml_tensor * hc_head_base  = nullptr;
     struct ggml_tensor * hc_head_scale = nullptr;
 
@@ -945,6 +968,7 @@ struct llama_model {
     struct ggml_tensor * d2t = nullptr;  // draft to target vocabulary mapping
 
     // dspark
+    struct ggml_tensor * fc_norm = nullptr;
     struct ggml_tensor * dspark_markov_w1   = nullptr;
     struct ggml_tensor * dspark_markov_w2   = nullptr;
     struct ggml_tensor * dspark_conf_proj   = nullptr;
@@ -995,6 +1019,9 @@ struct llama_model {
 
     std::vector<llama_layer> layers;
 
+    // Trailing KV slots share the weights and device of these layers.
+    std::vector<uint32_t> layer_reuse;
+
     //Dense linear projections for SentenceTransformers models like embeddinggemma
     // For Sentence Transformers models structure see
     // https://sbert.net/docs/sentence_transformer/usage/custom_models.html#structure-of-sentence-transformer-models
@@ -1042,6 +1069,11 @@ struct llama_model {
     const float * tensor_split() const;
 
     uint32_t n_gpu_layers() const;
+
+    // layers whose weights are placed once, the other layers reuse them with a cache of their own
+    virtual uint32_t n_layer_physical() const { return hparams.n_layer_all - layer_reuse.size(); }
+    virtual int layer_to_physical(int il) const { return il < (int) n_layer_physical() ? il : layer_reuse[il - n_layer_physical()]; }
+
     llama_split_mode split_mode() const;
     bool no_alloc() const;
 

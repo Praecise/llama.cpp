@@ -195,6 +195,71 @@ class BailingMoeV3Model(TextModel):
                 raise ValueError(f"Unprocessed experts: {experts}")
 
 
+@ModelBase.register("BailingMoeV2_5ForCausalLM")
+@ModelBase.example("inclusionAI/Ling-2.6-flash")
+class BailingMoeV25Model(BailingMoeV3Model):
+    model_arch = gguf.MODEL_ARCH.BAILINGMOE25
+    # the prediction head after the last layer is left out
+    supports_mtp_export = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.block_count = self.hparams["num_hidden_layers"]
+        self.tensor_map = gguf.get_tensor_name_map(self.model_arch, self.block_count)
+
+    def set_gguf_parameters(self):
+        hp = self.hparams
+        if hp.get("linear_silu", False):
+            raise ValueError("BailingMoeV2_5 with linear_silu is not supported")
+        if not hp.get("rope_interleave", False):
+            raise ValueError("BailingMoeV2_5 without rope_interleave is not supported")
+        if hp["head_dim"] * hp.get("partial_rotary_factor", 1.0) != hp["qk_rope_head_dim"]:
+            raise ValueError("BailingMoeV2_5 needs one rotary size for both kinds of layers")
+        if hp["num_attention_heads"] & (hp["num_attention_heads"] - 1):
+            raise ValueError("BailingMoeV2_5 needs a power of two for the number of heads")
+
+        hp["num_key_value_heads"] = 1
+        TextModel.set_gguf_parameters(self)
+
+        w = self.gguf_writer
+        # the linear layers have no key/value cache
+        w.add_head_count_kv([1 if self.is_full_attention(il) else 0 for il in range(self.block_count)])
+        w.add_vocab_size(hp["vocab_size"])
+        w.add_group_norm_groups(hp["group_norm_size"])
+        w.add_q_lora_rank(hp["q_lora_rank"])
+        w.add_kv_lora_rank(hp["kv_lora_rank"])
+        w.add_rope_dimension_count(hp["qk_rope_head_dim"])
+        w.add_key_length(hp["kv_lora_rank"] + hp["qk_rope_head_dim"])
+        w.add_value_length(hp["head_dim"])
+        w.add_key_length_mla(hp["qk_nope_head_dim"] + hp["qk_rope_head_dim"])
+        w.add_value_length_mla(hp["v_head_dim"])
+        w.add_expert_feed_forward_length(hp["moe_intermediate_size"])
+        w.add_expert_shared_feed_forward_length(hp["moe_intermediate_size"] * hp["num_shared_experts"])
+        w.add_expert_shared_count(hp["num_shared_experts"])
+        w.add_leading_dense_block_count(hp["first_k_dense_replace"])
+        w.add_expert_weights_scale(hp["routed_scaling_factor"])
+        w.add_expert_weights_norm(True)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        m = re.match(r"model\.layers\.(\d+)\.", item[0])
+        if m is not None and cls._main_layers is not None and int(m.group(1)) >= cls._main_layers:
+            return None
+        return super().filter_tensors(item)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        linear = {
+            ".attention.g_proj.weight": gguf.MODEL_TENSOR.ATTN_GATE,
+            ".attention.g_norm.weight": gguf.MODEL_TENSOR.ATTN_NORM_2,
+        }
+        for suffix, tensor in linear.items():
+            if name.endswith(suffix):
+                assert bid is not None and not self.is_full_attention(bid)
+                yield self.format_tensor_name(tensor, bid), data_torch
+                return
+        yield from super().modify_tensors(data_torch, name, bid)
+
+
 @ModelBase.register("BailingMoeV3VLForConditionalGeneration")
 @ModelBase.example("inclusionAI/Ling-3.0-flash-VL")
 class BailingMoeV3VLModel(BailingMoeV3Model):

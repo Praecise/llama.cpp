@@ -16,8 +16,11 @@ struct build_vit_opts {
     // TODO @ngxson : merge attn_mask and attn_mask_layers into one call
     std::vector<ggml_tensor *> attn_mask_layers; // one per layer
 
-    // hook at layer output embeddings
+    // hook after the attention residual, before the ffn
     std::function<void(ggml_tensor * cur, int il)> callback_layer_out = nullptr;
+
+    // hook at the end of the layer, after the ffn residual
+    std::function<void(ggml_tensor * cur, int il)> callback_layer_end = nullptr;
 
     // whether to skip the automatic post-layernorm (model.post_ln_w) applied at the end
     bool skip_post_ln = false;

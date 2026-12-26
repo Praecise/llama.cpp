@@ -331,6 +331,20 @@ static bool tensor_allows_quantization(const llama_model_quantize_params * param
         quantize &= name.find("mudd_")               == std::string::npos;
     }
 
+    // keep the same tensors out of quantization that the released A.X-K2 weights keep out of FP8
+    // (its quantization_config lists modules_to_not_convert: lm_head, W_up, W_down, weights_proj)
+    if (arch == LLM_ARCH_AXK2) {
+        quantize &= name != "output.weight";
+        quantize &= name != "token_embd.weight";
+        quantize &= name.find("norm_gate_a.weight")    == std::string::npos;
+        quantize &= name.find("norm_gate_b.weight")    == std::string::npos;
+        quantize &= name.find("indexer.proj.weight")   == std::string::npos;
+    }
+
+    if (arch == LLM_ARCH_GLM_LOOP) {
+        quantize &= name.find("loop_gate_") != 0;
+    }
+
     // inkling2: short conv kernels, clip scales, residual mix queries, the relative bias projection and the loop tensors
     if (arch == LLM_ARCH_INKLING2 || arch == LLM_ARCH_INKLING2_LOOP) {
         quantize &= name.find("_conv.weight")         == std::string::npos;
@@ -338,6 +352,11 @@ static bool tensor_allows_quantization(const llama_model_quantize_params * param
         quantize &= name.find("_res_query.weight")    == std::string::npos;
         quantize &= name.find("attn_rel_bias.weight") == std::string::npos;
         quantize &= name.find(".loop_")               == std::string::npos;
+    }
+
+    // quark: the small value residual projections stay F32
+    if (arch == LLM_ARCH_QUARK) {
+        quantize &= name.find("attn_value_res_") == std::string::npos;
     }
 
     // zaya1: the top-1 router and the grouped conv kernels stay F32

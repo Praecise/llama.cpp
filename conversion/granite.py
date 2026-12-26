@@ -14,7 +14,7 @@ from .llama import LlamaModel
 from .mamba import Mamba2Model
 
 
-@ModelBase.register("GraniteForCausalLM", "Granite4VisionForConditionalGeneration")
+@ModelBase.register("GraniteForCausalLM", "Granite4VisionForConditionalGeneration", "GraniteDoclingForConditionalGeneration")
 @ModelBase.example("ibm-granite/granite-3.3-2b-instruct")
 class GraniteModel(LlamaModel):
     """Conversion for IBM's GraniteForCausalLM"""
@@ -59,6 +59,10 @@ class GraniteModel(LlamaModel):
                     continue
                 deepstack_mapping_arr[llm_layer] = proj_idx
             self.gguf_writer.add_deepstack_mapping(deepstack_mapping_arr)
+        elif self.hparams.get("model_type") in ("granite_docling", "granite_docling_text"):
+            # the features are added after layers 0, 1, ..., that is before layers 1, 2, ...
+            n_deepstack = len(self.hparams["vision_config"]["deepstack_visual_indexes"])
+            self.gguf_writer.add_deepstack_mapping([il if 1 <= il <= n_deepstack else -1 for il in range(self.block_count)])
 
     @classmethod
     def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
@@ -69,8 +73,11 @@ class GraniteModel(LlamaModel):
             or "image_" in name
             or "layerwise_projectors" in name
             or "spatial_projectors" in name
+            or name.startswith(("mtp.", "model.density_router."))
         ):
             return
+        if name.startswith("model.text_model."):
+            item = (name.replace("model.text_model.", "model.", 1), gen)
         return super().filter_tensors(item)
 
 
@@ -166,6 +173,23 @@ class GraniteMoeSWAModel(GraniteSWAModel):
 
         # Pass through to parent for all other tensors (including sinks)
         yield from super().modify_tensors(data_torch, name, bid)
+
+
+@ModelBase.register("HyperCLOVAXForCausalLM", "HyperCLOVAXVisionV2ForConditionalGeneration")
+@ModelBase.example("naver-hyperclovax/HyperCLOVAX-SEED-Think-14B")
+class HyperCLOVAXModel(GraniteModel):
+    """Granite with a norm on each sub-layer output"""
+    model_arch = gguf.MODEL_ARCH.GRANITE
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        return super().filter_tensors((name.removeprefix("model.language_model."), gen))
+
+    def set_gguf_parameters(self):
+        # the logits are multiplied by this value, Granite divides by it
+        self.hparams["logits_scaling"] = 1.0 / self.hparams.get("logits_scaling", 1.0)
+        super().set_gguf_parameters()
 
 
 @ModelBase.register("GraniteMoeForCausalLM", "GraniteMoeSharedForCausalLM")
@@ -679,6 +703,80 @@ class GraniteSpeechPlusMmprojModel(GraniteSpeechMmprojModel):
                     f"expected concatenated dimension ({expected_dim}). "
                     f"Expected: hidden_dim ({hidden_dim}) * (len(feature_layers) + 1) = {expected_dim}"
                 )
+
+
+@ModelBase.register("GraniteDoclingForConditionalGeneration")
+@ModelBase.example("ibm-granite/granite-docling-v2-2b", "ibm-granite/granite-docling-v2-500m")
+class GraniteDoclingMmprojModel(MmprojModel):
+    """Granite Docling v2: SigLIP and the default (coarse) connector path"""
+
+    _CONNECTOR = "model.vision_model.connector."
+
+    def set_gguf_parameters(self):
+        assert self.hparams_vision is not None
+        super().set_gguf_parameters()
+        cfg = self.preprocessor_config
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.GRANITE_DOCLING)
+        self.gguf_writer.add_vision_attention_layernorm_eps(self.hparams_vision["layer_norm_eps"])
+        self.gguf_writer.add_vision_projector_scale_factor(self.hparams_vision["scale_factor"])
+        self.gguf_writer.add_vision_use_gelu(True)
+        self.gguf_writer.add_vision_preproc_min_tiles(cfg.get("min_patches", 1))
+        self.gguf_writer.add_vision_preproc_max_tiles(cfg.get("max_patches", 32) if cfg.get("crop_to_patches", True) else 1)
+        self.gguf_writer.add_vision_preproc_dense_tiles(
+            cfg.get("dense_max_patches", 0), cfg.get("dense_max_scale", 0.0),
+            cfg.get("dense_min_aspect", 0.0), cfg.get("dense_max_aspect", 0.0))
+
+    def tensor_force_quant(self, name, new_name, bid, n_dims):
+        if ".embeddings." in name or "position_embd" in new_name:
+            return gguf.GGMLQuantizationType.F32
+        return super().tensor_force_quant(name, new_name, bid, n_dims)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, _ = item
+        # the fine connector path is opt-in, only the 500M checkpoint has it
+        if not name.startswith("model.vision_model.") or name.startswith(cls._CONNECTOR + "fine."):
+            return None
+        return super().filter_tensors(item)
+
+    def _position_embedding(self) -> Tensor:
+        # 2D sinusoidal, [sin_w | cos_w | sin_h | cos_h], not stored in the checkpoint
+        assert self.hparams_vision is not None
+        dim  = self.hparams_vision["out_hidden_size"]
+        side = self.hparams_vision["image_size"] // self.hparams_vision["patch_size"] // self.hparams_vision["scale_factor"]
+        omega = 1.0 / 10000.0 ** (torch.arange(dim // 4, dtype=torch.float64) / (dim // 4))
+        pos = torch.arange(side, dtype=torch.float64)
+        emb_h = pos.repeat_interleave(side).outer(omega)
+        emb_w = pos.repeat(side).outer(omega)
+        return torch.cat([emb_w.sin(), emb_w.cos(), emb_h.sin(), emb_h.cos()], dim=1).to(torch.float32)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if not name.startswith(self._CONNECTOR):
+            yield from super().modify_tensors(data_torch, name, bid)
+            return
+        assert self.hparams_vision is not None
+        part, suffix = name.removeprefix(self._CONNECTOR).rsplit(".", 1)
+        suffix = "." + suffix
+        if part.startswith("coarse.deepstack_mergers."):
+            idx, layer = part.removeprefix("coarse.deepstack_mergers.").split(".")
+            key = {
+                "layer_norm": gguf.MODEL_TENSOR.V_DS_NORM,
+                "linear_1":   gguf.MODEL_TENSOR.V_DS_FC1,
+                "linear_2":   gguf.MODEL_TENSOR.V_DS_FC2,
+            }[layer]
+            yield self.format_tensor_name(key, self.hparams_vision["deepstack_visual_indexes"][int(idx)], suffix), data_torch
+        elif part == "coarse.projection":
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.V_MMPROJ_FC, suffix=suffix), data_torch
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.V_MM_POS_EMBD), self._position_embedding()
+        elif part == "mlp_fc2":
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.V_MMPROJ, 2, suffix), data_torch
+        elif part == "ln_out":
+            # the text model scales the merged embeddings, the runtime scales only the token ones
+            scale = self.global_config["text_config"]["embedding_multiplier"]
+            yield self.format_tensor_name(gguf.MODEL_TENSOR.V_MM_POST_NORM, suffix=suffix), data_torch.to(torch.float32) * scale
+        else:
+            key = {"ln_in": gguf.MODEL_TENSOR.V_MM_INP_NORM, "ln_mid": gguf.MODEL_TENSOR.V_MM_MID_NORM}[part]
+            yield self.format_tensor_name(key, suffix=suffix), data_torch
 
 
 @ModelBase.register("Granite4VisionForConditionalGeneration")

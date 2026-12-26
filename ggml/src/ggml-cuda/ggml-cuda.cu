@@ -89,6 +89,7 @@
 #include "ggml-cuda/fill.cuh"
 #include "ggml-cuda/lightning-indexer.cuh"
 #include "ggml-cuda/top-k-mask.cuh"
+#include "ggml-cuda/round-nvfp4.cuh"
 #include "ggml.h"
 
 #include <algorithm>
@@ -3058,6 +3059,9 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
         case GGML_OP_TOP_K_MASK:
             ggml_cuda_op_top_k_mask(ctx, dst);
             break;
+        case GGML_OP_ROUND_NVFP4:
+            ggml_cuda_op_round_nvfp4(ctx, dst);
+            break;
         case GGML_OP_CUSTOM:
             if (!ggml_cuda_op_internal(ctx, dst)) {
                 return false;
@@ -4770,7 +4774,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
             }
             return true;
         case GGML_OP_GATED_DELTA_NET:
-            return ggml_are_same_stride(op->src[0], op->src[1]);
+            return ggml_are_same_stride(op->src[0], op->src[1]) &&
+                   (op->src[0]->ne[0] == op->src[2]->ne[0] ||
+                    (op->src[3]->ne[0] == 1 &&
+                     ((op->src[0]->ne[0] == 64 && op->src[2]->ne[0] == 32) ||
+                      (op->src[0]->ne[0] == 96 && op->src[2]->ne[0] == 192))));
         case GGML_OP_DSV4_HC_COMB:
             return op->src[0]->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F32 &&
                 op->src[2]->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32;
@@ -4806,6 +4814,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
 #else
             return true;
 #endif // defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
+        case GGML_OP_ROUND_NVFP4:
+            return true;
 
         default:
             return false;

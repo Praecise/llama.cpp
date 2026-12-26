@@ -750,6 +750,9 @@ class GGUFWriter:
     def add_hash_layer_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.HASH_LAYER_COUNT.format(arch=self.arch), count)
 
+    def add_gated_norm_rank(self, rank: int) -> None:
+        self.add_uint32(Keys.LLM.GATED_NORM_RANK.format(arch=self.arch), rank)
+
     def add_feed_forward_length(self, length: int | Sequence[int]) -> None:
         if isinstance(length, int):
             self.add_uint32(Keys.LLM.FEED_FORWARD_LENGTH.format(arch=self.arch), length)
@@ -764,6 +767,12 @@ class GGUFWriter:
 
     def add_expert_shared_feed_forward_length(self, length: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_SHARED_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
+
+    def add_expert_vision_feed_forward_length(self, length: int) -> None:
+        self.add_uint32(Keys.LLM.EXPERT_VISION_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
+
+    def add_expert_vision_token_ids(self, ids: Sequence[int]) -> None:
+        self.add_array(Keys.LLM.EXPERT_VISION_TOKEN_IDS.format(arch=self.arch), ids)
 
     def add_expert_chunk_feed_forward_length(self, length: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_CHUNK_FEED_FORWARD_LENGTH.format(arch=self.arch), length)
@@ -913,6 +922,9 @@ class GGUFWriter:
     def add_expert_shared_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_SHARED_COUNT.format(arch=self.arch), count)
 
+    def add_expert_zero_count(self, count: int) -> None:
+        self.add_uint32(Keys.LLM.EXPERT_ZERO_COUNT.format(arch=self.arch), count)
+
     def add_expert_group_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_GROUP_COUNT.format(arch=self.arch), count)
 
@@ -927,6 +939,9 @@ class GGUFWriter:
 
     def add_expert_gating_func(self, value: ExpertGatingFuncType) -> None:
         self.add_uint32(Keys.LLM.EXPERT_GATING_FUNC.format(arch=self.arch), value.value)
+
+    def add_router_bias_space(self, value: str) -> None:
+        self.add_string(Keys.LLM.ROUTER_BIAS_SPACE.format(arch=self.arch), value)
 
     def add_swiglu_clamp_exp(self, values: Sequence[float]) -> None:
         self.add_array(Keys.LLM.SWIGLU_CLAMP_EXP.format(arch=self.arch), values)
@@ -1044,6 +1059,36 @@ class GGUFWriter:
 
     def add_token_shift_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.TOKEN_SHIFT_COUNT.format(arch=self.arch), count)
+
+    def add_input_layer_count(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.INPUT_LAYER_COUNT.format(arch=self.arch), value)
+
+    def add_recurrent_layer_count(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.RECURRENT_LAYER_COUNT.format(arch=self.arch), value)
+
+    def add_output_layer_count(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.OUTPUT_LAYER_COUNT.format(arch=self.arch), value)
+
+    def add_layer_pattern(self, value: str) -> None:
+        self.add_string(Keys.LLM.LAYER_PATTERN.format(arch=self.arch), value)
+
+    def add_recurrent_kv_cache_mode(self, value: str) -> None:
+        self.add_string(Keys.LLM.RECURRENT_KV_CACHE_MODE.format(arch=self.arch), value)
+
+    def add_loop_conditioning_hidden_size(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.LOOP_CONDITIONING_HIDDEN_SIZE.format(arch=self.arch), value)
+
+    def add_loop_conditioning_max_loops(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.LOOP_CONDITIONING_MAX_LOOPS.format(arch=self.arch), value)
+
+    def add_loop_adapter_rank(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.LOOP_ADAPTER_RANK.format(arch=self.arch), value)
+
+    def add_loop_input_mixing(self, value: bool) -> None:
+        self.add_bool(Keys.LLM.LOOP_INPUT_MIXING.format(arch=self.arch), value)
+
+    def add_ssm_householder_count(self, value: int) -> None:
+        self.add_uint32(Keys.SSM.HOUSEHOLDER_COUNT.format(arch=self.arch), value)
 
     def add_num_loops(self, count: int) -> None:
         self.add_uint32(Keys.LLM.NUM_LOOPS.format(arch=self.arch), count)
@@ -1334,6 +1379,9 @@ class GGUFWriter:
     def add_ssm_conv_kernel(self, value: int) -> None:
         self.add_uint32(Keys.SSM.CONV_KERNEL.format(arch=self.arch), value)
 
+    def add_ssm_decay_min(self, value: float) -> None:
+        self.add_float32(Keys.SSM.DECAY_MIN.format(arch=self.arch), value)
+
     def add_ssm_inner_size(self, value: int) -> None:
         self.add_uint32(Keys.SSM.INNER_SIZE.format(arch=self.arch), value)
 
@@ -1547,6 +1595,9 @@ class GGUFWriter:
     def add_decision_max_head_tokens(self, value: int) -> None:
         self.add_uint32(Keys.Decision.MAX_HEAD_TOKENS.format(arch=self.arch), value)
 
+    def add_decision_state_end_token_id(self, value: int) -> None:
+        self.add_uint32(Keys.Decision.STATE_END_TOKEN_ID.format(arch=self.arch), value)
+
     def add_decision_labels(self, labels: Sequence[str]) -> None:
         self.add_array(Keys.Decision.LABELS.format(arch=self.arch), labels)
 
@@ -1612,6 +1663,18 @@ class GGUFWriter:
 
     def add_vision_preproc_max_tiles(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_MAX_TILES, value)
+
+    def add_vision_preproc_image_width(self, value: int) -> None:
+        self.add_uint32(Keys.ClipVision.PREPROC_IMAGE_WIDTH, value)
+
+    def add_vision_preproc_overlap_patches(self, value: int) -> None:
+        self.add_uint32(Keys.ClipVision.PREPROC_OVERLAP_PATCHES, value)
+
+    def add_vision_preproc_dense_tiles(self, max_tiles: int, max_scale: float, min_aspect: float, max_aspect: float) -> None:
+        self.add_uint32(Keys.ClipVision.PREPROC_DENSE_MAX_TILES, max_tiles)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MAX_SCALE, max_scale)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MIN_ASPECT, min_aspect)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MAX_ASPECT, max_aspect)
 
     def add_vision_preproc_min_tiles(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_MIN_TILES, value)
@@ -1843,6 +1906,12 @@ class GGUFWriter:
 
     def add_gen_audio_sampling_penalty_last_n(self, value: int) -> None:
         self.add_int32(Keys.ClipGenAudio.SAMPLING_PENALTY_LAST_N, value)
+
+    def add_gen_audio_eos_threshold(self, value: float) -> None:
+        self.add_float32(Keys.ClipGenAudio.EOS_THRESHOLD, value)
+
+    def add_gen_audio_flow_time_rms_norm(self, value: bool) -> None:
+        self.add_bool(Keys.ClipGenAudio.FLOW_TIME_RMS_NORM, value)
 
     def add_gen_audio_head_count(self, value: int) -> None:
         self.add_uint32(Keys.ClipGenAudio.Attention.HEAD_COUNT, value)

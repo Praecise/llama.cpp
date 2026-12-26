@@ -8,8 +8,8 @@ if TYPE_CHECKING:
 from .base import MmprojModel, ModelBase, gguf
 
 
-@ModelBase.register("InternVisionModel")
-@ModelBase.example("OpenGVLab/InternVL3-2B", "OpenGVLab/InternVL2_5-1B")
+@ModelBase.register("InternVisionModel", "InternVLForConditionalGeneration", "QianfanOCRVisionModel")
+@ModelBase.example("OpenGVLab/InternVL3-2B", "OpenGVLab/InternVL2_5-1B", "OpenGVLab/InternVL3_5-GPT-OSS-20B-A4B-Preview-HF", "baidu/Qianfan-OCR")
 class InternVisionModel(MmprojModel):
 
     min_dynamic_tiles: int = 0
@@ -57,6 +57,10 @@ class InternVisionModel(MmprojModel):
     @classmethod
     def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
         name, gen = item
+
+        # the transformers format leaves out the "model." of the intern-s1 one
+        if name.startswith(("vision_tower.", "multi_modal_projector.")):
+            name = "model." + name
 
         vision_prefix = ['vision_model', 'mlp', 'model.vision_tower', 'model.multi_modal_projector']
         if not any([name.startswith(prefix) for prefix in vision_prefix]):

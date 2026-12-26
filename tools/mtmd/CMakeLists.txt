@@ -53,6 +53,11 @@ add_library(mtmd
             models/glm4v.cpp
             models/granite-speech.cpp
             models/granite4-vision.cpp
+            models/granite-docling.cpp
+            models/got-ocr2.cpp
+            models/molmo2.cpp
+            models/ovis2_5.cpp
+            models/nemotron-parse.cpp
             models/hunyuanvl.cpp
             models/hy-v4.cpp
             models/inkling2v.cpp
@@ -76,7 +81,10 @@ add_library(mtmd
             models/sensenova-u1.cpp
             models/minimax-m3.cpp
             models/qwen3vl.cpp
+            models/llava-ov15.cpp
             models/magevl.cpp
+            models/videollama3.cpp
+            models/ernie45vl.cpp
             models/lfm3vl.cpp
             models/lfm3a.cpp
             models/lfm3a-gen.cpp
@@ -93,6 +101,7 @@ add_library(mtmd
             models/yue2-gen.cpp
             models/voxcpm2-gen.cpp
             models/voxcpm2-spkenc.cpp
+            models/reverb.cpp
             models/snake-vae.cpp
             models/music3-gen.cpp
             models/zonos3-spkenc.cpp
@@ -113,6 +122,7 @@ add_library(mtmd
             models/youtuvl.cpp
             models/yasa2.cpp
             models/parakeet.cpp
+            models/cohere-asr-v2.cpp
             )
 
 set_target_properties(mtmd PROPERTIES

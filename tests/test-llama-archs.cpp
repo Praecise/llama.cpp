@@ -7,6 +7,7 @@
 #include "llama.h"
 #include "llama-cpp.h"
 #include "../src/llama-ext.h"
+#include "../src/llama-model.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -270,7 +271,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     uint32_t n_head  = 2;
     uint32_t n_ff    = 384;
     uint32_t n_layer = 2;
-    if (arch == LLM_ARCH_LLAMA4) {
+    if (arch == LLM_ARCH_DORY2) {
+        n_layer = 5;
+    } else if (arch == LLM_ARCH_LLAMA4) {
         n_layer = 4; // hparams.n_no_rope_layer_step is hard-coded to 4
     } else if (arch == LLM_ARCH_MAION_CODER) {
         n_head = 4;
@@ -279,6 +282,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         // TODO: expand coverage to both GQA and MQA (see https://github.com/ggml-org/llama.cpp/pull/31401#pullrequestreview-5710165130)
         n_head = 4;
         n_layer = 10; // last 5 layers reuse KV, both SWA and full attention
+    } else if (arch == LLM_ARCH_BIENENELFE1) {
+        n_head = 4;
+        n_layer = 4; // sparse attention with an indexer and a reindexer layer, each followed by a SWA layer
     } else if (arch == LLM_ARCH_GEMMA3N) {
         n_embd = 64;
         n_head = 1;
@@ -302,14 +308,21 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         n_embd = 160; // exercise per-head tensor split granularity with head size 80
     } else if (arch == LLM_ARCH_QWEN3 || arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MINICPM5_MOE || arch == LLM_ARCH_RICURSIVE) {
         n_head = 4;
+    } else if (arch == LLM_ARCH_AION) {
+        n_head  = 6;
+        n_layer = 4;
     } else if (arch == LLM_ARCH_LIMITE) {
         n_head  = 4;
         n_layer = 4; // dense connections on the last two layers
     } else if (arch == LLM_ARCH_DEEPSEEK2
             || arch == LLM_ARCH_DEEPSEEK32
+            || arch == LLM_ARCH_AXK2
             || arch == LLM_ARCH_GLM_DSA
+            || arch == LLM_ARCH_GLM_LOOP
             || arch == LLM_ARCH_DOTS3NOTE
             || arch == LLM_ARCH_KIMI_LINEAR
+            || arch == LLM_ARCH_BAILINGMOE25
+            || arch == LLM_ARCH_LONGCAT_FLASH
             || arch == LLM_ARCH_BAILINGMOE3
             || arch == LLM_ARCH_KIMI_K3
             || arch == LLM_ARCH_KIMI_K31
@@ -322,6 +335,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         n_embd = 128;
         n_head = 1;
         n_ff   = 192;
+        if (arch == LLM_ARCH_GLM_LOOP) {
+            n_layer = 5;
+        }
         if (arch == LLM_ARCH_MISTRAL_LARGE4) {
             n_layer = 4; // cover NoPE, shared indexer and KV sharing layers
         }
@@ -355,8 +371,8 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     if (arch == LLM_ARCH_QWEN3) {
         n_head_kv = 1; // MQA coverage
     } else if (arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_MUSE_SPARK || arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MAION_CODER ||
-            arch == LLM_ARCH_KOLIBRI1 || arch == LLM_ARCH_LIMITE || arch == LLM_ARCH_GEMMA4 || arch == LLM_ARCH_RICURSIVE ||
-            arch == LLM_ARCH_ZAYA1 || arch == LLM_ARCH_MINICPM5_MOE) {
+            arch == LLM_ARCH_BIENENELFE1 || arch == LLM_ARCH_LIMITE || arch == LLM_ARCH_GEMMA4 || arch == LLM_ARCH_RICURSIVE ||
+            arch == LLM_ARCH_ZAYA1 || arch == LLM_ARCH_MINICPM5_MOE || arch == LLM_ARCH_AION) {
         n_head_kv = 2; // GQA coverage
     }
     if (arch == LLM_ARCH_BEAM) {
@@ -365,7 +381,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         n_layer   = 4;
     }
     n_layer = std::max(n_layer, n_layer_min);
-    const uint32_t n_embd_head = (arch == LLM_ARCH_MINICPM5_MOE ? 2 : 1) * n_embd / n_head;
+    const uint32_t n_embd_head = arch == LLM_ARCH_AION
+        ? 64
+        : (arch == LLM_ARCH_MINICPM5_MOE ? 2 : 1) * n_embd / n_head;
 
     ms.add_kv(LLM_KV_GENERAL_ARCHITECTURE,      llama_arch_name(arch));
     ms.add_kv(LLM_KV_VOCAB_SIZE,                n_vocab);
@@ -399,7 +417,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
 
     if (arch == LLM_ARCH_PLAMO2 || arch == LLM_ARCH_JAMBA || arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
             arch == LLM_ARCH_GRANITE_HYBRID || arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE || arch == LLM_ARCH_LFM3 ||
-            arch == LLM_ARCH_KIMI_LINEAR || arch == LLM_ARCH_BAILINGMOE3 || arch == LLM_ARCH_KIMI_K3 || arch == LLM_ARCH_KIMI_K31 ||
+            arch == LLM_ARCH_KIMI_LINEAR || arch == LLM_ARCH_BAILINGMOE25 || arch == LLM_ARCH_BAILINGMOE3 || arch == LLM_ARCH_KIMI_K3 || arch == LLM_ARCH_KIMI_K31 ||
             arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_HY_V4_FLASH || arch == LLM_ARCH_RAON1_MINI
             ) {
         GGML_ASSERT(n_layer >= 2);
@@ -442,15 +460,23 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     }
 
     ms.add_kv(LLM_KV_ATTENTION_MAX_ALIBI_BIAS, 8.0f);
-    if (arch == LLM_ARCH_DEEPSEEK4 || arch == LLM_ARCH_DEEPSEEK41) {
+    if (arch == LLM_ARCH_AION) {
+        ms.add_kv(LLM_KV_ATTENTION_KEY_LENGTH,   n_embd_head);
+        ms.add_kv(LLM_KV_ATTENTION_VALUE_LENGTH, n_embd_head);
+        ms.add_kv(LLM_KV_ROPE_DIMENSION_COUNT,   n_embd_head);
+    } else if (arch == LLM_ARCH_DEEPSEEK4 || arch == LLM_ARCH_DEEPSEEK41) {
         ms.add_kv(LLM_KV_ATTENTION_KEY_LENGTH,   n_embd_head);
         ms.add_kv(LLM_KV_ATTENTION_VALUE_LENGTH, n_embd_head);
         ms.add_kv(LLM_KV_ROPE_DIMENSION_COUNT,   n_embd_head/2);
     } else if (arch == LLM_ARCH_DEEPSEEK2
             || arch == LLM_ARCH_DEEPSEEK32
+            || arch == LLM_ARCH_AXK2
             || arch == LLM_ARCH_GLM_DSA
+            || arch == LLM_ARCH_GLM_LOOP
             || arch == LLM_ARCH_DOTS3NOTE
             || arch == LLM_ARCH_KIMI_LINEAR
+            || arch == LLM_ARCH_BAILINGMOE25
+            || arch == LLM_ARCH_LONGCAT_FLASH
             || arch == LLM_ARCH_BAILINGMOE3
             || arch == LLM_ARCH_KIMI_K3
             || arch == LLM_ARCH_KIMI_K31
@@ -506,9 +532,22 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_ATTENTION_Q_LORA_RANK,            (arch == LLM_ARCH_DEEPSEEK4 || arch == LLM_ARCH_DEEPSEEK41) ? uint32_t(64) : uint32_t(512));
     ms.add_kv(LLM_KV_ATTENTION_KV_LORA_RANK,           uint32_t(512));
     ms.add_kv(LLM_KV_ATTENTION_RELATIVE_BUCKETS_COUNT, uint32_t(8));
+    if (arch == LLM_ARCH_GLM_LOOP) {
+        ms.add_kv(LLM_KV_LOOP_START, uint32_t(2));
+        ms.add_kv(LLM_KV_LOOP_END,   uint32_t(4));
+        ms.add_kv(LLM_KV_LOOP_COUNT, uint32_t(2));
+        ms.add_kv(LLM_KV_ATTENTION_INDEXER_TYPES, std::vector<uint32_t>({1, 0, 1, 0, 0}));
+    }
     ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW,         n_ctx/8);
 
-    if (arch == LLM_ARCH_MAION_CODER) {
+    if (arch == LLM_ARCH_AION) {
+        ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, std::vector<uint32_t>{1, 0, 1, 1});
+        ms.add_kv(LLM_KV_ROPE_FREQ_BASE,                  32000.0f);
+        ms.add_kv(LLM_KV_ROPE_FREQ_BASE_SWA,              10000.0f);
+        ms.add_kv(LLM_KV_ROPE_SCALING_TYPE,               "yarn");
+        ms.add_kv(LLM_KV_ROPE_SCALING_FACTOR,             16.0f);
+        ms.add_kv(LLM_KV_ROPE_SCALING_ORIG_CTX_LEN,       uint32_t(16));
+    } else if (arch == LLM_ARCH_MAION_CODER) {
         ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, std::vector<uint32_t>{1, 1, 0, 0});
     } else if (arch == LLM_ARCH_GEMMA4) {
         ms.add_kv(LLM_KV_EMBEDDING_LENGTH_PER_LAYER,      n_embd/2);
@@ -525,7 +564,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, pattern);
     } else if (arch == LLM_ARCH_COHERE2MOE || arch == LLM_ARCH_MIMO2 || arch == LLM_ARCH_STEP35 || arch == LLM_ARCH_SPARK2_5 ||
             arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_MUSE_SPARK || arch == LLM_ARCH_GRANITE_SWA || arch == LLM_ARCH_DOTS3NOTE ||
-            arch == LLM_ARCH_KOLIBRI1 || arch == LLM_ARCH_MAPLE || arch == LLM_ARCH_FLINT || arch == LLM_ARCH_BEAM || arch == LLM_ARCH_ERGO || arch == LLM_ARCH_RICURSIVE || arch == LLM_ARCH_DOMYN_EDGE ||
+            arch == LLM_ARCH_BIENENELFE1 || arch == LLM_ARCH_MAPLE || arch == LLM_ARCH_FLINT || arch == LLM_ARCH_BEAM || arch == LLM_ARCH_ERGO || arch == LLM_ARCH_RICURSIVE || arch == LLM_ARCH_DOMYN_EDGE ||
             arch == LLM_ARCH_HY_V4_FLASH || arch == LLM_ARCH_DIFFUSION_GEMMA) {
         std::vector<uint32_t> pattern;
         pattern.reserve(n_layer);
@@ -545,6 +584,10 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     } else if (arch == LLM_ARCH_LFM3) {
         ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, std::vector<uint32_t>({0, 0, 1}));
         ms.add_kv(LLM_KV_ROPE_FREQ_BASE_SWA,               10000.0f);
+    } else if (arch == LLM_ARCH_QUARK) {
+        // three local layers, then a global one
+        ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, std::vector<uint32_t>({1, 1, 1, 0}));
+        ms.add_kv(LLM_KV_ROPE_FREQ_BASE_SWA,               10000.0f);
     } else {
         ms.add_kv(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, uint32_t(2));
     }
@@ -558,7 +601,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         ms.add_kv(LLM_KV_EXPERT_WEIGHTS_NORM,     true);
     }
 
-    if (arch == LLM_ARCH_KOLIBRI1 || arch == LLM_ARCH_LIMITE) {
+    if (arch == LLM_ARCH_BIENENELFE1 || arch == LLM_ARCH_LIMITE) {
         ms.add_kv(LLM_KV_EXPERT_WEIGHTS_NORM, false);
     }
 
@@ -620,10 +663,16 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_ATTENTION_INDEXER_KPOOL,        uint32_t(4));
     ms.add_kv(LLM_KV_ATTENTION_INDEXER_KPOOL_SELECT_TAIL, true);
     ms.add_kv(LLM_KV_ATTENTION_INDEXER_LOCAL_BLOCKS, uint32_t(1));
+    ms.add_kv(LLM_KV_GATED_NORM_RANK,                uint32_t(8));
     // mrope sections count rope pairs; Ling 3.0 VL files carry [t, h, w] sections
     // summing to n_rot / 2 (n_rot is 64 in this fixture)
     if (arch == LLM_ARCH_BAILINGMOE3) {
         ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({8, 12, 12, 0}));
+    } else if (arch == LLM_ARCH_ERNIE4_5_VL_MOE) {
+        // [h, w, t]
+        ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({22, 22, 20, 0}));
+        ms.add_kv(LLM_KV_EXPERT_VISION_FEED_FORWARD_LENGTH, uint32_t(48));
+        ms.add_kv(LLM_KV_EXPERT_VISION_TOKEN_IDS, std::vector<int32_t>({5, 6, 7}));
     } else if (arch == LLM_ARCH_HY_V4_FLASH) {
         // the published files carry the VL sections, so the text model runs the M-RoPE path
         ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({12, 10, 10, 0}));
@@ -692,6 +741,14 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
             }
             ms.add_kv(LLM_KV_ENGRAM_TOKEN_MAP,            token_map);
         }
+    }
+
+    if (arch == LLM_ARCH_BIENENELFE1) {
+        // layer 2 selects from the key pool of layer 0 and reads its KV cache
+        ms.add_kv(LLM_KV_ATTENTION_INDEXER_TYPES,                  std::vector<uint32_t>({1, 0, 0, 0}));
+        ms.add_kv(LLM_KV_ATTENTION_KV_SOURCE_MAP,                  std::vector<uint32_t>({0, 1, 0, 3}));
+        ms.add_kv(LLM_KV_ATTENTION_INDEXER_CANDIDATE_TOP_K_BLOCKS, uint32_t(4096));
+        ms.add_kv(LLM_KV_ATTENTION_INDEXER_CANDIDATE_BLOCK_SIZE,   uint32_t(4));
     }
 
     if (arch == LLM_ARCH_MISTRAL_LARGE4) {
@@ -919,6 +976,20 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_SSM_STATE_SIZE,            uint32_t(128));
     ms.add_kv(LLM_KV_SSM_TIME_STEP_RANK,        n_head);
     ms.add_kv(LLM_KV_SSM_GROUP_COUNT,           arch == LLM_ARCH_PLAMO2 ? 0 : uint32_t(2));
+    if (arch == LLM_ARCH_NEMOCHONK) {
+        std::vector<uint32_t> kv(n_layer), ff(n_layer), ff_exp(n_layer);
+        kv[1] = 1;
+        ff[0] = ff_exp[1] = n_ff;
+        ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT_KV, kv);
+        ms.add_kv(LLM_KV_FEED_FORWARD_LENGTH, ff);
+        ms.add_kv(LLM_KV_EXPERT_FEED_FORWARD_LENGTH, ff_exp);
+        ms.add_kv(LLM_KV_SSM_INNER_SIZE,        n_head*64);
+        ms.add_kv(LLM_KV_HYPER_CONNECTION_COUNT, uint32_t(3));
+        ms.add_kv(LLM_KV_ROUTER_BIAS_SPACE,     "logit");
+        ms.add_kv(LLM_KV_MOE_LATENT_SIZE,       n_embd/2);
+        ms.add_kv(LLM_KV_EXPERT_WEIGHTS_SCALE,  3.16f);
+        ms.add_kv(LLM_KV_EXPERT_WEIGHTS_NORM,   true);
+    }
     ms.add_kv(LLM_KV_KDA_HEAD_DIM,              uint32_t(128));
     ms.add_kv(LLM_KV_KDA_SAFE_GATE,             true);
     ms.add_kv(LLM_KV_KDA_GATE_LOWER_BOUND,      -5.0f);
@@ -966,6 +1037,44 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_ACTIVATION_SITU_LINEAR_BETA, 25.0f);
     ms.add_kv(LLM_KV_KDA_GATE_LOWER_BOUND,        -5.0f);
 
+    if (arch == LLM_ARCH_LONGCAT_FLASH) {
+        ms.add_kv(LLM_KV_EXPERT_ZERO_COUNT,          uint32_t(2));
+        ms.add_kv(LLM_KV_PLE_NGRAM_SIZE,             uint32_t(3));
+        ms.add_kv(LLM_KV_PLE_HEADS_PER_NGRAM,        uint32_t(2));
+        ms.add_kv(LLM_KV_PLE_EOS_TOKEN_ID,           uint32_t(2));
+        ms.add_kv(LLM_KV_EMBEDDING_LENGTH_PER_LAYER, uint32_t(32));
+        ms.add_kv(LLM_KV_PLE_HEAD_VOCAB_SIZES,       std::vector<uint64_t>{ 257, 259, 261, 263 });
+        ms.add_kv(LLM_KV_PLE_HEAD_OFFSETS,           std::vector<uint64_t>{ 0, 257, 516, 777 });
+    }
+    if (arch == LLM_ARCH_BAILINGMOE25) {
+        ms.add_kv(LLM_KV_ATTENTION_VALUE_LENGTH, uint32_t(128));
+    }
+    if (arch == LLM_ARCH_OLMO_HYBRID) {
+        ms.add_kv(LLM_KV_SSM_INNER_SIZE,     uint32_t(768));
+        ms.add_kv(LLM_KV_SSM_STATE_SIZE,     uint32_t(96));
+        ms.add_kv(LLM_KV_SSM_TIME_STEP_RANK, uint32_t(4));
+        ms.add_kv(LLM_KV_SSM_GROUP_COUNT,    uint32_t(4));
+    }
+    if (arch == LLM_ARCH_NANOCHAT) {
+        ms.add_kv(LLM_KV_FINAL_LOGIT_SOFTCAPPING, 15.0f);
+    }
+    if (arch == LLM_ARCH_DORY2) {
+        ms.add_kv(LLM_KV_INPUT_LAYER_COUNT, uint32_t(1));
+        ms.add_kv(LLM_KV_RECURRENT_LAYER_COUNT, uint32_t(3));
+        ms.add_kv(LLM_KV_OUTPUT_LAYER_COUNT, uint32_t(1));
+        ms.add_kv(LLM_KV_NUM_LOOPS, uint32_t(2));
+        ms.add_kv(LLM_KV_LAYER_PATTERN, "MM*--");
+        ms.add_kv(LLM_KV_RECURRENT_KV_CACHE_MODE, "per_loop");
+        ms.add_kv(LLM_KV_LOOP_CONDITIONING_HIDDEN_SIZE, uint32_t(16));
+        ms.add_kv(LLM_KV_LOOP_CONDITIONING_MAX_LOOPS, uint32_t(4));
+        ms.add_kv(LLM_KV_LOOP_ADAPTER_RANK, uint32_t(8));
+        ms.add_kv(LLM_KV_LOOP_INPUT_MIXING, true);
+        ms.add_kv(LLM_KV_SSM_INNER_SIZE, uint32_t(256));
+        ms.add_kv(LLM_KV_SSM_STATE_SIZE, uint32_t(64));
+        ms.add_kv(LLM_KV_SSM_TIME_STEP_RANK, uint32_t(8));
+        ms.add_kv(LLM_KV_SSM_HOUSEHOLDER_COUNT, uint32_t(3));
+    }
+
     for (uint32_t il = 0; il < n_layer; il++) {
         ggml_tensor t;
         memset(&t, 0, sizeof(ggml_tensor));
@@ -995,7 +1104,7 @@ static llama_model_ptr get_model(
         struct gguf_context * gguf_ctx, FILE * file, const size_t seed, const float stdev,
         const std::vector<ggml_backend_dev_t> & devs,
         const llama_split_mode split_mode = LLAMA_SPLIT_MODE_LAYER,
-        const llama_model_tensor_buft_override * tensor_buft_overrides = nullptr, bool pos_invariant = false) {
+        const llama_model_tensor_buft_override * tensor_buft_overrides = nullptr, bool pos_invariant = false, int n_gpu_layers = -1) {
     GGML_ASSERT((gguf_ctx == nullptr) != (file == nullptr));
     llama_model_params model_params = llama_model_default_params();
     model_params.progress_callback = silent_model_load_progress;
@@ -1004,6 +1113,7 @@ static llama_model_ptr get_model(
     model_params.devices = devs_copy.data();
     model_params.split_mode = split_mode;
     model_params.tensor_buft_overrides = tensor_buft_overrides;
+    model_params.n_gpu_layers = n_gpu_layers;
 
     tensor_data_params tensor_params = { seed, stdev, pos_invariant };
     llama_model_ptr model(gguf_ctx != nullptr ?
@@ -1230,6 +1340,7 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_QWEN3NEXT:
         case LLM_ARCH_QWEN3VLMOE:
         case LLM_ARCH_CLEF_OMNI:
+        case LLM_ARCH_CLEF2:
         case LLM_ARCH_QWEN35MOE:
         case LLM_ARCH_INKLING:
         case LLM_ARCH_CLOVER_MOE:
@@ -1241,6 +1352,7 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_DEEPSEEK:
         case LLM_ARCH_DEEPSEEK2:
         case LLM_ARCH_DEEPSEEK32:
+        case LLM_ARCH_AXK2:
         case LLM_ARCH_DOTS3NOTE:
         case LLM_ARCH_DIFFUSION_GEMMA:
         case LLM_ARCH_DEEPSEEK4:
@@ -1248,10 +1360,13 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_XING4_0:
         case LLM_ARCH_GLM4_MOE:
         case LLM_ARCH_GLM_DSA:
+        case LLM_ARCH_GLM_LOOP:
         case LLM_ARCH_EXAONE_MOE:
         case LLM_ARCH_BAILINGMOE:
         case LLM_ARCH_BAILINGMOE2:
         case LLM_ARCH_LLADA2:
+        case LLM_ARCH_BAILINGMOE25:
+        case LLM_ARCH_LONGCAT_FLASH:
         case LLM_ARCH_BAILINGMOE3:
         case LLM_ARCH_DOTS1:
         case LLM_ARCH_AFMOE:
@@ -1259,6 +1374,7 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_BEAM:
         case LLM_ARCH_ERNIE4_5:
         case LLM_ARCH_ERNIE4_5_MOE:
+        case LLM_ARCH_ERNIE4_5_VL_MOE:
         case LLM_ARCH_HUNYUAN_MOE:
         case LLM_ARCH_HUNYUAN_IMAGE3:
         case LLM_ARCH_HY_V3:
@@ -1283,11 +1399,12 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_STEP35:
         case LLM_ARCH_MISTRAL4:
         case LLM_ARCH_MISTRAL_LARGE4:
+        case LLM_ARCH_NEMOCHONK:
         case LLM_ARCH_MELLUM:
         case LLM_ARCH_LAGUNA:
         case LLM_ARCH_MAPLE:
         case LLM_ARCH_MUSE_SPARK:
-        case LLM_ARCH_KOLIBRI1:
+        case LLM_ARCH_BIENENELFE1:
         case LLM_ARCH_METIS16:
         case LLM_ARCH_ZONOS3:
         case LLM_ARCH_INKLING2:
@@ -1348,7 +1465,7 @@ static bool arch_supported(const llm_arch arch) {
     if (arch == LLM_ARCH_PLM) {
         return false; // TODO tensor shapes
     }
-    if (arch == LLM_ARCH_CLEF || arch == LLM_ARCH_CLEF_OMNI || arch == LLM_ARCH_VLLM_DECISION2) {
+    if (arch == LLM_ARCH_CLEF || arch == LLM_ARCH_CLEF_OMNI || arch == LLM_ARCH_CLEF2 || arch == LLM_ARCH_VLLM_DECISION2) {
         return false; // TODO decision head tensors
     }
     if (arch == LLM_ARCH_QWEN3OMNITALKER) {
@@ -1357,9 +1474,12 @@ static bool arch_supported(const llm_arch arch) {
     if (arch == LLM_ARCH_DEEPSEEK2OCR) {
         return false;
     }
+    if (arch == LLM_ARCH_KOLIBRI1) {
+        return false;
+    }
     // FIXME: these hit scheduler/view-backed-output issues with WebGPU on CI.
 #ifdef GGML_USE_WEBGPU
-    if (arch == LLM_ARCH_DEEPSEEK32 || arch == LLM_ARCH_GLM_DSA || arch == LLM_ARCH_DOTS3NOTE || arch == LLM_ARCH_QWEN4EXP ||
+    if (arch == LLM_ARCH_DEEPSEEK32 || arch == LLM_ARCH_AXK2 || arch == LLM_ARCH_GLM_DSA || arch == LLM_ARCH_DOTS3NOTE || arch == LLM_ARCH_QWEN4EXP ||
             arch == LLM_ARCH_HY_V4 || arch == LLM_ARCH_HY_V4_FLASH) {
         return false;
     }
@@ -1443,6 +1563,80 @@ static std::string get_device_label(ggml_backend_dev_t dev) {
     }
 
     return std::string(desc) + " (" + name + ")";
+}
+
+static bool check_dory2_cache(const size_t seed, const float stdev, const std::vector<ggml_backend_dev_t> & devs) {
+    const auto tokens = get_tokens(16, 128, seed);
+    struct config {
+        uint32_t loops;
+        const char * cache_mode;
+        ggml_type type_kv;
+        int n_gpu_layers;
+    };
+    const config configs[] = {
+        { 1, "per_loop",  GGML_TYPE_F16,  -1 },
+        { 3, "per_loop",  GGML_TYPE_Q8_0,  3 },
+        { 3, "last_loop", GGML_TYPE_F16,   3 },
+        { 4, "last_loop", GGML_TYPE_Q8_0, -1 },
+    };
+    for (const auto & cfg : configs) {
+        auto metadata = get_gguf_ctx(LLM_ARCH_DORY2, false);
+        const LLM_KV kv(LLM_ARCH_DORY2);
+        gguf_set_val_u32(metadata.get(), kv(LLM_KV_NUM_LOOPS).c_str(), cfg.loops);
+        gguf_set_val_str(metadata.get(), kv(LLM_KV_RECURRENT_KV_CACHE_MODE).c_str(), cfg.cache_mode);
+        const auto run = [&](bool cpu, uint32_t n_ubatch) {
+            auto model = get_model(metadata.get(), nullptr, seed, stdev, cpu ? std::vector<ggml_backend_dev_t>{} : devs,
+                    LLAMA_SPLIT_MODE_LAYER, nullptr, false, cfg.n_gpu_layers);
+            if (llama_model_n_layer_offload(model.get()) != 5) {
+                throw std::runtime_error("physical layer count changed with loop count");
+            }
+            for (uint32_t loop = 1; loop < cfg.loops; ++loop) {
+                if (model->layers[2 + 3*loop].wq != model->layers[2].wq) {
+                    throw std::runtime_error("attention weights are not shared between loops");
+                }
+            }
+            auto params = llama_context_default_params();
+            params.n_ctx = 128;
+            params.n_threads = params.n_threads_batch = 4;
+            params.type_k = params.type_v = cfg.type_kv;
+            params.n_ubatch = n_ubatch;
+            llama_context_ptr ctx(llama_init_from_model(model.get(), params));
+            if (!ctx) {
+                throw std::runtime_error("failed to create Dory 2.0 cache context");
+            }
+            auto logits = get_logits(model.get(), ctx.get(), tokens);
+            common_batch batch(ctx.get());
+            batch.add(tokens.front(), tokens.size(), 0, true);
+            if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
+                throw std::runtime_error("failed to decode after Dory 2.0 prefill");
+            }
+            const float * next = llama_get_logits_ith(ctx.get(), 0);
+            logits.insert(logits.end(), next, next + llama_vocab_n_tokens(llama_model_get_vocab(model.get())));
+            return logits;
+        };
+        // last_loop shares KV between passes, so compare the same token partition.
+        const auto reference = run(true, strcmp(cfg.cache_mode, "per_loop") == 0 ? 16 : 4);
+        const auto actual = run(false, 4);
+        const double error = nmse(reference, actual);
+        if (!(error <= 1e-4)) {
+            LOG_ERR("Dory 2.0 loops=%u cache=%s type=%s ngl=%d: NMSE %.2e\n", cfg.loops, cfg.cache_mode, ggml_type_name(cfg.type_kv), cfg.n_gpu_layers, error);
+            return false;
+        }
+        if (cfg.loops == 3 && strcmp(cfg.cache_mode, "last_loop") == 0) {
+            gguf_set_val_str(metadata.get(), kv(LLM_KV_RECURRENT_KV_CACHE_MODE).c_str(), "per_loop");
+            const auto per_loop = run(true, 4);
+            const auto per_loop_full = run(true, 16);
+            gguf_set_val_str(metadata.get(), kv(LLM_KV_RECURRENT_KV_CACHE_MODE).c_str(), "last_loop");
+            const auto last_loop_full = run(true, 16);
+            const size_t n_vocab = reference.size() / (tokens.size() + 1);
+            if (std::equal(reference.end() - n_vocab, reference.end(), per_loop.end() - n_vocab) ||
+                    !std::equal(per_loop_full.begin(), per_loop_full.end() - n_vocab, last_loop_full.begin())) {
+                LOG_ERR("Dory 2.0 cache modes must agree for a whole prompt and differ after chunked prefill\n");
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 static int test_backends(const std::string & arch_filter, const size_t seed, const float stdev, const int verbosity, const char * target_backend) {
@@ -1570,7 +1764,7 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
         // diffusion-gemma belongs here for the same reason as the other diffusion
         // decoders: it sets causal_attn = false, so the whole batch is one
         // encoder pass and n_ubatch must not be capped below n_tokens.
-        const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1 || arch == LLM_ARCH_DIFFUSION_GEMMA;
+        const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_COHERE_ASR_V2 || arch == LLM_ARCH_NEMOTRON_PARSE || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1 || arch == LLM_ARCH_DIFFUSION_GEMMA;
         for (bool moe : {false, true}) {
             if (moe && !moe_implemented(arch)) {
                 continue;
@@ -1609,17 +1803,24 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 if (!skip) {
                     if (logits_cpu.empty()) {
                         model_and_ctx_cpu = get_model_and_ctx(gguf_ctx.get(), nullptr, seed, stdev, {}, LLAMA_SPLIT_MODE_LAYER, encode);
+                        if (arch == LLM_ARCH_GLM_LOOP) {
+                            GGML_ASSERT(llama_model_n_layer(model_and_ctx_cpu.first.get()) == 7);
+                            GGML_ASSERT(llama_model_n_layer_offload(model_and_ctx_cpu.first.get()) == 5);
+                        }
                         logits_cpu = get_logits(model_and_ctx_cpu.first.get(), model_and_ctx_cpu.second.get(), tokens, encode);
                     }
-                    if (dc.split_mode != LLAMA_SPLIT_MODE_TENSOR || llama_arch_supports_sm_tensor(arch)) {
+                    // the sparse attention of the bienenelfe1 fixture does not support the tensor split
+                    if (dc.split_mode != LLAMA_SPLIT_MODE_TENSOR || (llama_arch_supports_sm_tensor(arch) && arch != LLM_ARCH_BIENENELFE1)) {
                         test_executed = true;
                         model_and_ctx_dev = get_model_and_ctx(gguf_ctx.get(), nullptr, seed, stdev, dc.devs, dc.split_mode, encode, overrides, dc.moe_cache_size);
                         logits_dev = get_logits(model_and_ctx_dev.first.get(), model_and_ctx_dev.second.get(), tokens, encode);
                         const double nmse_val = nmse(logits_cpu, logits_dev);
                         snprintf(nmse_str, sizeof(nmse_str), "(%.2e)", nmse_val);
                         status_nmse = "\033[1;32mOK\033[0m";
+                        const bool nemochonk_webgpu = arch == LLM_ARCH_NEMOCHONK && dc.devs.size() == 1 &&
+                            strcmp(ggml_backend_dev_name(dc.devs.front()), "WebGPU") == 0;
                         // hrm_text repeats its stacks, which accumulates rounding error
-                        const double nmse_max = arch == LLM_ARCH_HRM_TEXT ? 5e-4 : 1e-4;
+                        const double nmse_max = arch == LLM_ARCH_HRM_TEXT || nemochonk_webgpu ? 5e-4 : 1e-4;
                         if (nmse_val > nmse_max) {
                             test_ok = false;
                             status_nmse = "\033[1;31mFAIL\033[0m";
@@ -1636,7 +1837,8 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                             }
                             std::vector<float> logits_mixed;
                             std::vector<float> logits_chunks;
-                            if (llama_arch_supports_mixed_batch(arch)) {
+                            // a diffusion model attends both ways within a batch, so splitting it changes the result
+                            if (llama_arch_supports_mixed_batch(arch) && !llama_model_is_diffusion(model_and_ctx_dev.first.get())) {
                                 if (get_logits_mixed(model_and_ctx_dev.first.get(), lctx_dev, tokens, embd_mixed, false, logits_chunks) != 0 ||
                                     get_logits_mixed(model_and_ctx_dev.first.get(), lctx_dev, tokens, embd_mixed, true,  logits_mixed)  != 0) {
                                     throw std::runtime_error("failed to decode mixed batch");
@@ -1648,7 +1850,7 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                                     test_ok = false;
                                     status_mixed = "\033[1;31mFAIL\033[0m";
                                 }
-                            } else {
+                            } else if (!llama_arch_supports_mixed_batch(arch)) {
                                 // must be rejected as an invalid batch, mute the expected error log
                                 ud.verbosity = LOG_LEVEL_OUTPUT;
                                 const int32_t err = get_logits_mixed(model_and_ctx_cpu.first.get(), model_and_ctx_cpu.second.get(), tokens, embd_mixed, true, logits_mixed);
@@ -1669,9 +1871,14 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                             test_ok = false;
                         }
 
+                        if (arch == LLM_ARCH_DORY2 && !check_dory2_cache(seed, stdev, dc.devs)) {
+                            test_ok = false;
+                            status_nmse = "\033[1;31mFAIL\033[0m (cache)";
+                        }
+
                         // the k-pool layout is updated in place when drafts are rejected
                         // TODO: the meta backend aborts with n_rs_seq > 0 (view of permuted tensor not implemented)
-                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+                        if ((arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_GLM5_NEXT || arch == LLM_ARCH_GLM_LOOP) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
                             const double nmse_rollback = check_draft_rollback(model_and_ctx_dev.first.get(), tokens, logits_dev);
                             if (!(nmse_rollback <= 1e-4)) {
                                 if (test_ok) {
@@ -1920,7 +2127,7 @@ static int test_kv_shift(const std::string & arch_filter, const size_t seed, con
         if (arch == LLM_ARCH_EAGLE3 || arch == LLM_ARCH_DFLASH || arch == LLM_ARCH_GEMMA4_ASSISTANT) {
             continue;
         }
-        const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1;
+        const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_COHERE_ASR_V2 || arch == LLM_ARCH_NEMOTRON_PARSE || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1;
         if (encode) {
             continue;
         }

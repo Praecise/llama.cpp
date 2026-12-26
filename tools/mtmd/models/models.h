@@ -77,6 +77,21 @@ struct mtmd_graph_qwen3vl : mtmd_graph_qwen2vl {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_ernie45vl : mtmd_graph {
+    mtmd_graph_ernie45vl(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_llava_ov15 : mtmd_graph {
+    mtmd_graph_llava_ov15(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_videollama3 : mtmd_graph {
+    mtmd_graph_videollama3(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
 struct mtmd_graph_magevl : mtmd_graph {
     mtmd_graph_magevl(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
     ggml_cgraph * build() override;
@@ -215,6 +230,12 @@ struct mtmd_graph_deepseekocr2 : mtmd_graph_deepseekocr {
     mtmd_graph_deepseekocr2(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph_deepseekocr(ctx, img) {}
     ggml_cgraph * build() override; // reuses build_sam() from base
     bool support_batch() const override { return true; }
+};
+
+struct mtmd_graph_got_ocr2 : mtmd_graph_deepseekocr {
+    mtmd_graph_got_ocr2(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph_deepseekocr(ctx, img) {}
+    ggml_cgraph * build() override; // reuses build_sam() from base
+    bool support_batch() const override { return false; }
 };
 
 struct mtmd_graph_conformer : mtmd_graph {
@@ -930,6 +951,47 @@ struct mtmd_graph_voxcpm2_spkenc : mtmd_graph {
     ggml_tensor * conv(ggml_tensor * x, ggml_tensor * w, ggml_tensor * b, int stride, int dilation, int pad, bool depthwise) const;
 };
 
+//
+// Reverb-TTS, the backbone runs on libllama (see reverb_gen_audio_pipeline):
+// LATENT_IN  = codes [n_codebooks, n_rows] -> backbone input rows
+// LATENT_OUT = hidden rows -> head logits [n_codebooks * n_codes, n_rows]
+// GEN_WAV    = codes -> RVQ -> DAC decoder, 24 kHz; the caller tiles a long take
+//
+struct mtmd_graph_reverb_gen : mtmd_graph_snake_vae {
+    mtmd_graph_reverb_gen(mtmd_subcontext * ctx, const mtmd_image_f32 & img, mtmd_subctx_gen_process gen_process, int n_rows)
+        : mtmd_graph_snake_vae(ctx, img), gen_process(gen_process), n_rows(n_rows) {}
+    ggml_cgraph * build() override;
+
+    static constexpr int n_codebooks  = 8;
+    static constexpr int n_codes      = 1025; // 1024 codes and the mask
+    static constexpr int mask_code    = 1024;
+    static constexpr int hop          = 960;  // samples per frame
+    static constexpr int n_rows_max   = 512;  // rows per LATENT_IN / LATENT_OUT pass, longer inputs are split
+    static constexpr int n_wav_frames_max = 64 + 2 * 16; // core + context on both sides
+
+    mtmd_subctx_gen_process gen_process;
+    int n_rows;
+};
+
+// Higgs Audio v2 codec encoder: 24 kHz waveform -> RVQ codes -> backbone rows
+// HuBERT runs at 16 kHz; activations are [C, T], a conv is one matmul per tap
+struct mtmd_graph_reverb_spkenc : mtmd_graph {
+    mtmd_graph_reverb_spkenc(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+
+    static constexpr int max_spk_seconds = 20;
+    static constexpr int pad_sem         = 160; // both sides of the 16 kHz waveform
+
+    ggml_tensor * mm(ggml_tensor * w, ggml_tensor * x) const;
+    ggml_tensor * build_mm(ggml_tensor * w, ggml_tensor * x) const override;
+    // x: [IC, T], w: [IC, OC, K] (taps-major), zero padding on both sides
+    ggml_tensor * conv(ggml_tensor * x, ggml_tensor * w, ggml_tensor * b, int stride, int dilation, int pad_l, int pad_r) const;
+    ggml_tensor * snake(ggml_tensor * x, ggml_tensor * alpha, ggml_tensor * beta) const;
+    ggml_tensor * layer_norm(ggml_tensor * x, ggml_tensor * w, ggml_tensor * b) const;
+    ggml_tensor * build_hubert(ggml_tensor * wav, int64_t n_frames);
+    ggml_tensor * build_dac_enc(ggml_tensor * wav) const;
+};
+
 // tiny-voca: small graphs around the stacks, the stacks run on libllama (see mtmd_gen_wav_tiny_voca())
 // LATENT_IN:  token states [n_embd, n_rows] -> duration outputs [2, n_rows]
 // LATENT_OUT: acoustic states [n_embd, n_rows] -> source-filter params [n_voc, n_rows]
@@ -1043,9 +1105,48 @@ struct mtmd_graph_parakeet : mtmd_graph {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_cohere_asr_v2 : mtmd_graph {
+    // full attention over the clip, longer audio is cut at a quiet point before this length
+    static constexpr int max_chunk_seconds = 35;
+
+    mtmd_graph_cohere_asr_v2(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
 struct mtmd_graph_exaone4_5 : mtmd_graph {
     mtmd_graph_exaone4_5(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
     ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_granite_docling : mtmd_graph {
+    mtmd_graph_granite_docling(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_nemotron_parse : mtmd_graph {
+    mtmd_graph_nemotron_parse(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_ovis2_5 : mtmd_graph {
+    mtmd_graph_ovis2_5(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_molmo2 : mtmd_graph {
+    mtmd_graph_molmo2(mtmd_subcontext * ctx, const mtmd_image_f32 & img)
+        : mtmd_graph(ctx, img),
+          anyres(img.anyres),
+          n_tiles(img.ny() / img.nx()),
+          tile_side(img.nx() / patch_size) {}
+
+    ggml_cgraph * build() override;
+
+private:
+    // the input image is a stack of tiles on the Y axis: [overview, tile(0,0), tile(0,1), ...]
+    const mtmd_image_f32::anyres_info anyres;
+    const int n_tiles;
+    const int tile_side; // patches per tile side
 };
 
 struct mtmd_graph_granite4_vision : mtmd_graph {

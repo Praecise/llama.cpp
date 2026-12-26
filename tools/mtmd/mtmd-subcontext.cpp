@@ -377,6 +377,7 @@ bool mtmd_audio_log_mel(const mtmd_audio_mel_config & config, const float * samp
 
 bool mtmd_subcontext::encode_image(int n_threads, const mtmd_image_f32 * img, std::vector<float> & out_vec) {
     mtmd_image_f32_batch imgs;
+    imgs.is_audio = model.modality == MTMD_MODALITY_AUDIO;
     mtmd_image_f32 img_copy = *img;
     imgs.entries.push_back(std::move(img_copy));
 
@@ -1171,11 +1172,15 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_GLM4V:
         case PROJECTOR_TYPE_GLM5V:
+        case PROJECTOR_TYPE_ERNIE45VL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+        case PROJECTOR_TYPE_OVIS2_5:
             {
                 const int merge_ratio = hparams.n_merge;
                 const int pw = image_size_width  / patch_size / merge_ratio;
                 const int ph = image_size_height / patch_size / merge_ratio;
-                std::vector<int> positions(n_pos * 4);
+                std::vector<int> positions(num_patches * 4);
                 int ptr = 0;
                 for (int ty = 0; ty < ph; ty++) {
                     for (int tx = 0; tx < pw; tx++) {
@@ -1275,13 +1280,14 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                 set_input_i32("positions", positions);
             } break;
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_EXAONE4_5:
         case PROJECTOR_TYPE_YOUTUVL:
             {
                 // pw * ph = number of tokens output by ViT after apply patch merger
                 // ipw * ipw = number of vision token been processed inside ViT
                 const bool use_window_attn =
-                    (model.proj_type == PROJECTOR_TYPE_QWEN25VL || model.proj_type == PROJECTOR_TYPE_EXAONE4_5)
+                    (model.proj_type == PROJECTOR_TYPE_QWEN25VL || model.proj_type == PROJECTOR_TYPE_HCXVL || model.proj_type == PROJECTOR_TYPE_EXAONE4_5)
                         ? hparams.n_wa_pattern > 0
                         : !hparams.wa_layer_indexes.empty();
                 const int merge_ratio = 2;
@@ -1621,6 +1627,23 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             {
                 set_input_f32("inp_feats", *params->feats);
             } break;
+        case PROJECTOR_TYPE_REVERB_GEN:
+            {
+                using g = mtmd_graph_reverb_gen;
+                if (params->gen_process == MTMD_SUBCTX_GEN_PROCESS_LATENT_OUT) {
+                    set_input_f32("inp_feats", *params->feats);
+                } else {
+                    // frame-major codes -> table rows, only the embd table has a mask row
+                    const bool    embd    = params->gen_process == MTMD_SUBCTX_GEN_PROCESS_LATENT_IN;
+                    const int32_t n_entry = embd ? g::n_codes : g::mask_code;
+                    std::vector<int32_t> ids(params->codes->size());
+                    for (size_t i = 0; i < ids.size(); i++) {
+                        const int32_t c = (int32_t) (i % g::n_codebooks);
+                        ids[i] = c * n_entry + std::clamp<int32_t>((*params->codes)[i], 0, n_entry - 1);
+                    }
+                    set_input_i32("inp_codes", ids);
+                }
+            } break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             {
                 auto set_positions = [&](const char * name) {
@@ -1731,6 +1754,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             } break;
         case PROJECTOR_TYPE_DEEPSEEKOCR:
         case PROJECTOR_TYPE_DEEPSEEKOCR2:
+        case PROJECTOR_TYPE_GOT_OCR2:
             {
                 GGML_ASSERT(
                     (pos_w == pos_h) // overview image
@@ -1865,7 +1889,9 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             } break;
         case PROJECTOR_TYPE_GEMMA3:
         case PROJECTOR_TYPE_GEMMA3NV:
+        case PROJECTOR_TYPE_PALIGEMMA:
         case PROJECTOR_TYPE_IDEFICS3:
+        case PROJECTOR_TYPE_GRANITE_DOCLING:
         case PROJECTOR_TYPE_INKLING: // inp_raw is the only graph input
         case PROJECTOR_TYPE_COHERE2V:
         case PROJECTOR_TYPE_INTERNVL:
@@ -1891,6 +1917,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         case PROJECTOR_TYPE_ZONOS3_SPKENC:
         case PROJECTOR_TYPE_FISH_S2_SPKENC:
         case PROJECTOR_TYPE_VOXCPM2_SPKENC:
+        case PROJECTOR_TYPE_REVERB_SPKENC:
             {
                 // do nothing
             } break;
@@ -2433,6 +2460,15 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                     set_input_f32("spk_prev", params->enc_state->spk_prev);
                 }
             } break;
+        case PROJECTOR_TYPE_COHERE_ASR_V2:
+            {
+                GGML_ASSERT(imgs.entries.size() == 1);
+                std::vector<int32_t> positions(ggml_nelements(get_inp_tensor("positions")));
+                for (size_t i = 0; i < positions.size(); i++) {
+                    positions[i] = (int32_t) i;
+                }
+                set_input_i32("positions", positions);
+            } break;
         case PROJECTOR_TYPE_PARAKEET:
             {
                 GGML_ASSERT(imgs.entries.size() == 1);
@@ -2546,6 +2582,54 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                         }
                     }
                     set_input_f32("attn_mask", mask);
+                }
+            } break;
+        case PROJECTOR_TYPE_MOLMO2:
+            {
+                const auto & img   = imgs.entries.front();
+                const int    merge = hparams.n_merge * hparams.n_merge;
+                mtmd_molmo2_layout layout(img.nx() / hparams.patch_size, hparams.preproc_overlap_patches,
+                                          hparams.n_merge, img.anyres.grid_x, img.anyres.grid_y);
+                const int n_img = (int) layout.pool.size() / merge;
+
+                std::vector<float> mask(layout.pool.size());
+                std::vector<float> mean(layout.pool.size());
+                std::vector<float> rcp(n_img);
+                for (int i = 0; i < n_img; i++) {
+                    int32_t * idx = layout.pool.data() + i * merge;
+                    const int n_valid = (int) std::count_if(idx, idx + merge, [](int32_t v) { return v >= 0; });
+                    rcp[i] = 1.0f / n_valid;
+                    for (int j = 0; j < merge; j++) {
+                        const bool valid = idx[j] >= 0;
+                        mask[i * merge + j] = valid ? 0.0f : -INFINITY;
+                        mean[i * merge + j] = valid ? 1.0f / n_valid : 0.0f;
+                        idx[j] = std::max(idx[j], 0);
+                    }
+                }
+                // the rows of mm.token_embd come after the image tokens
+                for (auto & v : layout.order) {
+                    v = v >= 0 ? v : n_img + (-1 - v);
+                }
+                set_input_i32("pool_idx",  layout.pool);
+                set_input_f32("pool_mask", mask);
+                set_input_f32("pool_mean", mean);
+                set_input_i32("tok_order", layout.order);
+                if (model.mm_pool_pos) {
+                    set_input_f32("pool_rcp", rcp);
+                }
+                if (model.mm_patch_pos_w) {
+                    // [sin, cos] pairs, one block per axis, theta = 10000
+                    const int n_freq = (int) model.mm_patch_pos_w->ne[0] / 6;
+                    std::vector<float> pos;
+                    pos.reserve(layout.pos.size() * 2 * n_freq);
+                    for (const int32_t p : layout.pos) {
+                        for (int f = 0; f < n_freq; f++) {
+                            const float a = std::max(p, 0) * std::pow(10000.0f, -(float) f / n_freq);
+                            pos.push_back(std::sin(a));
+                            pos.push_back(std::cos(a));
+                        }
+                    }
+                    set_input_f32("patch_pos", pos);
                 }
             } break;
         case PROJECTOR_TYPE_GRANITE4_VISION:
@@ -2712,7 +2796,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         return n_frames;
     };
 
-    if (model.proj_type == PROJECTOR_TYPE_FISH_S2_SPKENC && params->out_codes) {
+    if ((model.proj_type == PROJECTOR_TYPE_FISH_S2_SPKENC || model.proj_type == PROJECTOR_TYPE_REVERB_SPKENC) && params->out_codes) {
         read_ref_codes(*params->out_codes);
         return true;
     }
@@ -2975,7 +3059,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         // drop the tail audio that comes from the code-0 rear padding; drama3, fish_s2, yue2, minimax_music3 and the qwen3 decoders,
         // whose graph is sized to the frames of the call, have no padding
         if (model.proj_type != PROJECTOR_TYPE_DRAMA3_GEN && model.proj_type != PROJECTOR_TYPE_FISH_S2_GEN && model.proj_type != PROJECTOR_TYPE_YUE2_GEN &&
-                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN &&
+                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN && model.proj_type != PROJECTOR_TYPE_REVERB_GEN &&
                 model.proj_type != PROJECTOR_TYPE_QWEN3TTS_GEN &&
                 model.proj_type != PROJECTOR_TYPE_QWEN3OMNI_GEN) {
             const int64_t n_codes    = params->codes ? model.gen_code_head_w->ne[2] + 1 : 0;

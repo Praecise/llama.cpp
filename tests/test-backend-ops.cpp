@@ -3266,6 +3266,87 @@ struct test_argmax : public test_case {
     }
 };
 
+// GGML_OP_ROUND_NVFP4
+struct test_round_nvfp4 : public test_case {
+    const std::array<int64_t, 4> ne;
+    const bool permute; // rows that are not contiguous with each other
+
+    std::string vars() override {
+        return VARS_TO_STR2(ne, permute);
+    }
+
+    test_round_nvfp4(std::array<int64_t, 4> ne = {128, 12, 7, 2}, bool permute = false)
+        : ne(ne), permute(permute) {}
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        ggml_tensor * a = ggml_new_tensor(ctx, GGML_TYPE_F32, 4, ne.data());
+        ggml_set_name(a, "a");
+
+        if (permute) {
+            a = ggml_permute(ctx, a, 0, 2, 1, 3);
+            ggml_set_name(a, "a_permuted");
+        }
+
+        ggml_tensor * out = ggml_round_nvfp4(ctx, a);
+        ggml_set_name(out, "out");
+
+        return out;
+    }
+
+    void initialize_tensors(ggml_context * ctx) override {
+        std::random_device rd;
+        std::default_random_engine rng(rd());
+        std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
+        std::uniform_int_distribution<int> exponent(-16, 12);
+        std::uniform_int_distribution<int> quarter(-28, 28);
+        std::uniform_int_distribution<int> mantissa(0, 7);
+        std::uniform_int_distribution<int> tie(0, 6);
+        std::uniform_int_distribution<int> nudge(-1, 1);
+        const float ties[] = {0.25f, 0.75f, 1.25f, 1.75f, 2.5f, 3.5f, 5.0f};
+        for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != NULL; t = ggml_get_next_tensor(ctx, t)) {
+            std::vector<float> data(ggml_nelements(t));
+            // the op rounds each group of 16 values to NVFP4: the scale of the group is amax/6 rounded to E4M3
+            // (E4M3 values: 2^-9 <= v <= 448), and each value/scale is rounded to the nearest E2M1 value
+            // {0, 0.5, 1, 1.5, 2, 3, 4, 6}, ties to even (0, 1, 2, 4)
+            // the result has to be bit-exact, so the data aims at the inputs where implementations can disagree
+            //
+            // the groups cycle through three kinds of values:
+            // - uniform: random values times a power of two from 2^-16 to 2^12, which takes the scale from
+            //   its floor through the subnormal and the normal E4M3 range up to its saturation
+            // - quarter steps: integer multiples of a quarter of that power of two, up to 7 times it, of both signs
+            //   the E2M1 values are 0.5, 1 or 2 apart, so all their midpoints (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5)
+            //   are multiples of 0.25: whenever the scale of the group is a power of two itself, value/scale is
+            //   a multiple of 0.25 again and many values are exact E2M1 ties
+            //   at the subnormal end, amax/6 can also be an exact tie between two E4M3 scales
+            // - near ties: a scale s with a random 3-bit mantissa, pinned by a first value of 6*s, and 15 values
+            //   at an E2M1 tie times s, or one ulp above or below it
+            //   the neighbours fall to the adjacent E2M1 values only if value/scale keeps that ulp
+            //   s is an exact E4M3 value unless it is subnormal (below 2^-6), where it can be an E4M3 tie
+            for (size_t g = 0; g < data.size()/16; ++g) {
+                const float scale = ldexpf(1.0f, exponent(rng));
+                if (g % 3 == 2) {
+                    const float s = ldexpf(1.0f + mantissa(rng)/8.0f, exponent(rng)/2);
+                    data[g*16] = 6.0f*s;
+                    for (size_t j = 1; j < 16; ++j) {
+                        const float x = s*ties[tie(rng)];
+                        const int   n = nudge(rng);
+                        data[g*16 + j] = n == 0 ? x : nextafterf(x, n > 0 ? INFINITY : 0.0f);
+                    }
+                } else {
+                    for (size_t j = 0; j < 16; ++j) {
+                        data[g*16 + j] = scale * (g % 3 ? 0.25f*quarter(rng) : uniform(rng));
+                    }
+                }
+            }
+            ggml_backend_tensor_set(t, data.data(), 0, ggml_nbytes(t));
+        }
+    }
+
+    double max_nmse_err() override {
+        return 0.0;
+    }
+};
+
 // GGML_OP_COUNT_EQUAL
 struct test_count_equal : public test_case {
     const ggml_type type;
@@ -6090,6 +6171,7 @@ struct test_gated_delta_net : public test_case {
 
     const int64_t head_count;
     const int64_t head_size;
+    const int64_t key_size;
     const int64_t n_seq_tokens;
     const int64_t n_seqs;
     const int     v_repeat;
@@ -6107,6 +6189,9 @@ struct test_gated_delta_net : public test_case {
         if (g_min != -20.0f) {
             s += "," + VAR_TO_STR(g_min);
         }
+        if (key_size != head_size) {
+            s += "," + VAR_TO_STR(key_size);
+        }
         return s;
     }
 
@@ -6119,8 +6204,8 @@ struct test_gated_delta_net : public test_case {
 
     test_gated_delta_net(ggml_type type = GGML_TYPE_F32,
             int64_t head_count = 4, int64_t head_size = 16, int64_t n_seq_tokens = 1, int64_t n_seqs = 1,
-            int v_repeat = 1, bool permuted = false, bool kda = false, bool correlated = false, bool padded_v = false, bool padded_q = false, bool permuted_k = false, float g_min = -20.0f)
-        : type(type), head_count(head_count), head_size(head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
+            int v_repeat = 1, bool permuted = false, bool kda = false, bool correlated = false, bool padded_v = false, bool padded_q = false, bool permuted_k = false, float g_min = -20.0f, int64_t key_size = 0)
+        : type(type), head_count(head_count), head_size(head_size), key_size(key_size ? key_size : head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
           v_repeat(v_repeat), permuted(permuted), kda(kda), correlated(correlated), padded_v(padded_v), padded_q(padded_q), permuted_k(permuted_k), g_min(g_min) {}
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
@@ -6129,8 +6214,8 @@ struct test_gated_delta_net : public test_case {
         ggml_tensor * v;
         if (permuted) {
             // create with dims 1 and 2 swapped, then permute back to get non-contiguous layout
-            q = ggml_new_tensor_4d(ctx, type, head_size, n_seq_tokens, head_count, n_seqs);
-            k = ggml_new_tensor_4d(ctx, type, head_size, n_seq_tokens, head_count, n_seqs);
+            q = ggml_new_tensor_4d(ctx, type, key_size, n_seq_tokens, head_count, n_seqs);
+            k = ggml_new_tensor_4d(ctx, type, key_size, n_seq_tokens, head_count, n_seqs);
             v = ggml_new_tensor_4d(ctx, type, head_size + padded_v, n_seq_tokens, head_count * v_repeat, n_seqs);
             ggml_set_name(q, "q");
             ggml_set_name(k, "k");
@@ -6139,8 +6224,8 @@ struct test_gated_delta_net : public test_case {
             k = ggml_permute(ctx, k, 0, 2, 1, 3);
             v = ggml_permute(ctx, v, 0, 2, 1, 3);
         } else {
-            q = ggml_new_tensor_4d(ctx, type, head_size, head_count, n_seq_tokens, n_seqs);
-            k = ggml_new_tensor_4d(ctx, type, head_size, head_count, n_seq_tokens, n_seqs);
+            q = ggml_new_tensor_4d(ctx, type, key_size, head_count, n_seq_tokens, n_seqs);
+            k = ggml_new_tensor_4d(ctx, type, key_size, head_count, n_seq_tokens, n_seqs);
             v = ggml_new_tensor_4d(ctx, type, head_size + padded_v, head_count * v_repeat, n_seq_tokens, n_seqs);
             ggml_set_name(q, "q");
             ggml_set_name(k, "k");
@@ -6150,10 +6235,10 @@ struct test_gated_delta_net : public test_case {
             v = ggml_view_4d(ctx, v, head_size, head_count * v_repeat, n_seq_tokens, n_seqs, v->nb[1], v->nb[2], v->nb[3], 0);
         }
 
-        const int64_t g_ne0 = kda ? head_size : 1;
+        const int64_t g_ne0 = kda ? key_size : 1;
         ggml_tensor * g     = ggml_new_tensor_4d(ctx, type, g_ne0, head_count * v_repeat, n_seq_tokens, n_seqs);
         ggml_tensor * beta  = ggml_new_tensor_4d(ctx, type, 1, head_count * v_repeat, n_seq_tokens, n_seqs);
-        ggml_tensor * state = ggml_new_tensor_4d(ctx, type, head_size, head_size, head_count * v_repeat, n_seqs);
+        ggml_tensor * state = ggml_new_tensor_4d(ctx, type, key_size, head_size, head_count * v_repeat, n_seqs);
         ggml_set_name(g,     "g");
         ggml_set_name(beta,  "beta");
         ggml_set_name(state, "state");
@@ -6162,12 +6247,12 @@ struct test_gated_delta_net : public test_case {
         k = ggml_l2_norm(ctx, k, 1e-6f);
         // Set layouts after normalization, which produces contiguous tensors.
         if (padded_q) {
-            ggml_tensor * q_padded = ggml_new_tensor_4d(ctx, type, head_size + 1, head_count, n_seq_tokens, n_seqs);
-            q_padded = ggml_view_4d(ctx, q_padded, head_size, head_count, n_seq_tokens, n_seqs, q_padded->nb[1], q_padded->nb[2], q_padded->nb[3], 0);
+            ggml_tensor * q_padded = ggml_new_tensor_4d(ctx, type, key_size + 1, head_count, n_seq_tokens, n_seqs);
+            q_padded = ggml_view_4d(ctx, q_padded, key_size, head_count, n_seq_tokens, n_seqs, q_padded->nb[1], q_padded->nb[2], q_padded->nb[3], 0);
             q = ggml_cpy(ctx, q, q_padded);
         }
         if (permuted_k) {
-            ggml_tensor * k_permuted = ggml_new_tensor_4d(ctx, type, head_size, n_seq_tokens, head_count, n_seqs);
+            ggml_tensor * k_permuted = ggml_new_tensor_4d(ctx, type, key_size, n_seq_tokens, head_count, n_seqs);
             k_permuted = ggml_permute(ctx, k_permuted, 0, 2, 1, 3);
             k = ggml_cpy(ctx, k, k_permuted);
         }
@@ -6203,6 +6288,7 @@ struct test_gated_delta_net : public test_case {
 struct test_gated_delta_net_replay : public test_case {
     const int64_t head_count; // k heads
     const int64_t head_size;
+    const int64_t key_size;
     const int64_t n_seq_tokens;
     const int64_t n_seqs;
     const int     v_repeat;
@@ -6211,7 +6297,11 @@ struct test_gated_delta_net_replay : public test_case {
     const bool    keep;
 
     std::string vars() override {
-        return VARS_TO_STR8(head_count, head_size, n_seq_tokens, n_seqs, v_repeat, kda, n_pend, keep);
+        std::string s = VARS_TO_STR8(head_count, head_size, n_seq_tokens, n_seqs, v_repeat, kda, n_pend, keep);
+        if (key_size != head_size) {
+            s += "," + VAR_TO_STR(key_size);
+        }
+        return s;
     }
 
     double max_nmse_err(ggml_backend_t backend) override {
@@ -6222,24 +6312,24 @@ struct test_gated_delta_net_replay : public test_case {
     }
 
     test_gated_delta_net_replay(int64_t head_count = 4, int64_t head_size = 32, int64_t n_seq_tokens = 4, int64_t n_seqs = 1,
-            int v_repeat = 1, bool kda = false, int64_t n_pend = 4, bool keep = true)
-        : head_count(head_count), head_size(head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
+            int v_repeat = 1, bool kda = false, int64_t n_pend = 4, bool keep = true, int64_t key_size = 0)
+        : head_count(head_count), head_size(head_size), key_size(key_size ? key_size : head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
           v_repeat(v_repeat), kda(kda), n_pend(n_pend), keep(keep) {}
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
         const int64_t S   = head_size;
         const int64_t H_k = head_count;
         const int64_t H   = head_count * v_repeat;
-        const int64_t g0  = kda ? S : 1;
+        const int64_t g0  = kda ? key_size : 1;
 
-        ggml_tensor * q     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S, H_k, n_seq_tokens, n_seqs);
-        ggml_tensor * k     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S, H_k, n_seq_tokens, n_seqs);
+        ggml_tensor * q     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, key_size, H_k, n_seq_tokens, n_seqs);
+        ggml_tensor * k     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, key_size, H_k, n_seq_tokens, n_seqs);
         ggml_tensor * v     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S, H,   n_seq_tokens, n_seqs);
         ggml_tensor * g     = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, g0, H,  n_seq_tokens, n_seqs);
         ggml_tensor * beta  = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 1, H,   n_seq_tokens, n_seqs);
-        ggml_tensor * state = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S, S, H, n_seqs);
+        ggml_tensor * state = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, key_size, S, H, n_seqs);
         // one spare token per seq in pend_k, so that its seq stride is not the dense one
-        ggml_tensor * pk    = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S,  H_k, n_pend + 1, n_seqs);
+        ggml_tensor * pk    = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, key_size, H_k, n_pend + 1, n_seqs);
         ggml_tensor * pv    = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, S,  H,   n_pend,     n_seqs);
         ggml_tensor * pgb   = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, g0, H,   2*n_pend,   n_seqs);
         ggml_tensor * n_rep = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, n_seqs);
@@ -6254,14 +6344,14 @@ struct test_gated_delta_net_replay : public test_case {
         q = ggml_l2_norm(ctx, q, 1e-6f);
         k = ggml_l2_norm(ctx, k, 1e-6f);
 
-        ggml_tensor * pk_tok = ggml_view_4d(ctx, pk, S, H_k, n_pend, n_seqs, pk->nb[1], pk->nb[2], pk->nb[3], 0);
+        ggml_tensor * pk_tok = ggml_view_4d(ctx, pk, key_size, H_k, n_pend, n_seqs, pk->nb[1], pk->nb[2], pk->nb[3], 0);
 
         return ggml_gated_delta_net_ext(ctx, q, k, v, g, beta, state, pk_tok, pv, pgb, n_rep, keep);
     }
 
     void initialize_tensors(ggml_context * ctx) override {
         std::mt19937 rng(0x6d4e);
-        const int64_t S  = head_size;
+        const int64_t S  = key_size;
         const int64_t H  = head_count * v_repeat;
         const int64_t g0 = kda ? S : 1;
 
@@ -6327,6 +6417,7 @@ struct test_gated_delta_net_cache_fusion : public test_case {
 
     const int64_t head_count;
     const int64_t head_size;
+    const int64_t key_size;
     const int64_t n_seq_tokens;
     const int64_t n_seqs;
     const bool    kda;
@@ -6343,6 +6434,9 @@ struct test_gated_delta_net_cache_fusion : public test_case {
         if (n_slots > 0) {
             s += "," + VAR_TO_STR(n_slots);
         }
+        if (key_size != head_size) {
+            s += "," + VAR_TO_STR(key_size);
+        }
         return s;
     }
 
@@ -6355,24 +6449,25 @@ struct test_gated_delta_net_cache_fusion : public test_case {
 
     test_gated_delta_net_cache_fusion(ggml_type type = GGML_TYPE_F32,
             int64_t head_count = 4, int64_t head_size = 32, int64_t n_seq_tokens = 2, int64_t n_seqs = 1,
-            bool kda = false, int64_t n_slots = 0)
-        : type(type), head_count(head_count), head_size(head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
-          kda(kda), n_slots(n_slots) {}
+            bool kda = false, int64_t n_slots = 0, int64_t key_size = 0)
+        : type(type), head_count(head_count), head_size(head_size), key_size(key_size ? key_size : head_size),
+          n_seq_tokens(n_seq_tokens), n_seqs(n_seqs), kda(kda), n_slots(n_slots) {}
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
+        const int64_t S_k = key_size;
         const int64_t S_v = head_size;
         const int64_t H_v = head_count;
         const int64_t H_k = head_count;
-        const int64_t D   = S_v * S_v * H_v;
+        const int64_t D   = S_k * S_v * H_v;
 
-        ggml_tensor * q = ggml_new_tensor_4d(ctx, type, head_size, H_k, n_seq_tokens, n_seqs);
-        ggml_tensor * k = ggml_new_tensor_4d(ctx, type, head_size, H_k, n_seq_tokens, n_seqs);
+        ggml_tensor * q = ggml_new_tensor_4d(ctx, type, key_size, H_k, n_seq_tokens, n_seqs);
+        ggml_tensor * k = ggml_new_tensor_4d(ctx, type, key_size, H_k, n_seq_tokens, n_seqs);
         ggml_tensor * v = ggml_new_tensor_4d(ctx, type, head_size, H_v, n_seq_tokens, n_seqs);
         ggml_set_name(q, "q");
         ggml_set_name(k, "k");
         ggml_set_name(v, "v");
 
-        const int64_t g_ne0 = kda ? head_size : 1;
+        const int64_t g_ne0 = kda ? key_size : 1;
         ggml_tensor * g     = ggml_new_tensor_4d(ctx, type, g_ne0, H_v, n_seq_tokens, n_seqs);
         ggml_tensor * beta  = ggml_new_tensor_4d(ctx, type, 1, H_v, n_seq_tokens, n_seqs);
         ggml_set_name(g,     "g");
@@ -6386,9 +6481,9 @@ struct test_gated_delta_net_cache_fusion : public test_case {
             ggml_set_name(s_copy,      "s_copy");
             ggml_tensor * states_all  = ggml_get_rows(ctx, state_cache, s_copy);
             ggml_tensor * states_view = ggml_view_2d(ctx, states_all, D, n_seqs, states_all->nb[1], 0);
-            state = ggml_reshape_4d(ctx, states_view, head_size, head_size, H_v, n_seqs);
+            state = ggml_reshape_4d(ctx, states_view, key_size, head_size, H_v, n_seqs);
         } else {
-            state = ggml_new_tensor_4d(ctx, type, head_size, head_size, H_v, n_seqs);
+            state = ggml_new_tensor_4d(ctx, type, key_size, head_size, H_v, n_seqs);
         }
         ggml_set_name(state, "state");
 
@@ -6444,11 +6539,12 @@ struct test_gated_delta_net_cache_fusion : public test_case {
 
     uint64_t op_flops(ggml_tensor * t) override {
         GGML_UNUSED(t);
+        const uint64_t S_k = key_size;
         const uint64_t S_v = head_size;
         const uint64_t H_v = head_count;
         const uint64_t T   = n_seq_tokens;
         const uint64_t B   = n_seqs;
-        return (4ull*S_v + 2ull*S_v*S_v) * H_v * T * B;
+        return (4ull*S_v + 2ull*S_k*S_v) * H_v * T * B;
     }
 
     void initialize_tensors(ggml_context * ctx) override {
@@ -13269,6 +13365,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         }
     }
 
+    test_cases.emplace_back(new test_round_nvfp4());
+    test_cases.emplace_back(new test_round_nvfp4({128, 12, 7, 2}, true));
+    test_cases.emplace_back(new test_round_nvfp4({16, 1, 1, 1}));
+    test_cases.emplace_back(new test_round_nvfp4({512, 33, 1, 1}));
+
     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32}) {
         // blocks with extra cells and scores (k-pool)
         test_cases.emplace_back(new test_top_k_mask(type));
@@ -16257,6 +16358,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, 8192, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
     test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {12, 2}, 8192, 67, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
 
+    // sparse attn (Bienenelfe-1.1 shape - gqa 12, top 2048 + 136 sink and recent keys)
+    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 4, {12, 1}, 8192,  1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2184));
+    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 4, {12, 1}, 8192, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2184));
+    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 4, {12, 1}, 8192, 67, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2184));
+
     // sparse mask + quantized cache
     test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096,  1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
     test_cases.emplace_back(new test_flash_attn_ext(128, 128, 1, { 8, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 1, 2, 3}, true, false, 512));
@@ -16763,6 +16869,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_gated_delta_net_cache_fusion(GGML_TYPE_F32, 4, 64,   1, 1, false, 4));
     test_cases.emplace_back(new test_gated_delta_net_cache_fusion(GGML_TYPE_F32, 4, 64,  64, 1, false, 4));
 
+    // Rectangular state: decode, prefill, head broadcasting and strides.
+    {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 4, 32,  1, 1, 1, false, false, false, false, false, false, -20.0f, 64));
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 2, 32, 65, 2, 2, true,  false, false, true,  false, false, -20.0f, 64));
+
+        for (bool keep : { false, true }) {
+            test_cases.emplace_back(new test_gated_delta_net_replay(2, 32, 4, 2, 2, false, 4, keep, 64));
+            test_cases.emplace_back(new test_gated_delta_net_replay(2, 32, 4, 2, 2, true,  4, keep, 64));
+        }
+
+    }
+    test_cases.emplace_back(new test_gated_delta_net_cache_fusion(GGML_TYPE_F32, 4, 32, 4, 2, false, 4, 64));
+
+    // Three recurrent updates per token, with the Dory head count and state dimensions.
+    test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 96, 32, 3, 1, 1, false, false, false, false, false, false, -20.0f, 64));
+
+    // Keys narrower than values.
+    for (int64_t n_seq_tokens : { 1, 3, 65 }) {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 30, 192, n_seq_tokens, 1, 1, false, false, false, false, false, false, -20.0f, 96));
+    }
+    test_cases.emplace_back(new test_gated_delta_net_replay(4, 192, 4, 2, 1, false, 4, true, 96));
+
+    // Shapes without a device kernel must be rejected by supports_op.
+    test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 4, 32, 3, 1, 1, false, true, false, false, false, false, -20.0f, 64));
+    test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 4, 64, 3, 1, 1, false, false, false, false, false, false, -20.0f, 32));
+
 #if 0
     // these tests are disabled to save execution time, sbut they can be handy for debugging
     test_cases.emplace_back(new test_llama(2, true));
@@ -16775,7 +16907,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     // lightning_indexer
     for (int kv : { 256 }) {
         for (int bs : { 1, 512 }) {
-            for (int nh : { 4, 16, 32, 64 }) {
+            for (int nh : { 4, 12, 16, 32, 64 }) {
                 for (auto [ns, nm] : { std::pair{1, 1}, std::pair{4, 4}, std::pair{4, 1} }) {
                     for (ggml_type type_K : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q5_1, GGML_TYPE_Q5_0, GGML_TYPE_Q4_1, GGML_TYPE_Q4_0, GGML_TYPE_IQ4_NL}) {
                         test_cases.emplace_back(new test_lightning_indexer(128, nh, kv, bs, ns, nm, type_K));
@@ -17229,8 +17361,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     }
 
     // Sparse flash attention (n_kv_max hint) decode across KV depths.
-    // Shapes: 576/512 DeepSeek MLA, 512/512 DeepSeek-V4/GLM-5.2, 256/256 gqa12 Qwen QSA.
+    // Shapes: 576/512 DeepSeek MLA, 512/512 DeepSeek-V4/GLM-5.2, 256/256 gqa12 Qwen QSA, 128/128 gqa12 Bienenelfe-1.1.
     for (int64_t kv : {4096, 16384, 32768}) {
+        test_cases.emplace_back(new test_flash_attn_ext(128, 128, 4, {12, 1}, kv, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2184));
         test_cases.emplace_back(new test_flash_attn_ext(512, 512, 1, { 8, 1}, kv, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
         test_cases.emplace_back(new test_flash_attn_ext(576, 512, 1, {16, 1}, kv, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, true,   512));
         test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {12, 1}, kv, 1, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 2048));
@@ -17540,10 +17673,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128,   4, 1, 3, false, 4, true));
     test_cases.emplace_back(new test_gated_delta_net_replay(16, 128, 512, 1, 3, false, 4, false));
 
+    for (int64_t n_seq_tokens : { 3, 192, 1536 }) {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 96, 32, n_seq_tokens, 1, 1, false, false, false, false, false, false, -20.0f, 64));
+    }
+
     // lightning_indexer
     for (int kv : { 256, 4096, 65536 }) {
         for (int bs : { 1, 512, 2048 }) {
-            for (int nh : { 4, 16, 32, 64 }) {
+            for (int nh : { 4, 12, 16, 32, 64 }) {
                 for (int ns : { 1, 4 }) {
                     for (ggml_type type_K : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q5_1, GGML_TYPE_Q5_0, GGML_TYPE_Q4_1, GGML_TYPE_Q4_0, GGML_TYPE_IQ4_NL}) {
                         test_cases.emplace_back(new test_lightning_indexer(128, nh, kv, bs, ns, ns, type_K));

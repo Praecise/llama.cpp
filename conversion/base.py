@@ -2019,6 +2019,13 @@ class TextModel(ModelBase):
                 or "patch_merger." in name or "patch_merge_mlp." in name:
             return None
 
+        # ovis
+        name, gen = item
+        if name.startswith(("visual_tokenizer.", "vte.")):
+            return None
+        if name.startswith("llm."):
+            item = name.removeprefix("llm."), gen
+
         return super().filter_tensors(item)
 
     def set_vocab(self):
@@ -2210,16 +2217,23 @@ class TextModel(ModelBase):
 
         return seems_special
 
+    def load_tokenizer(self) -> Any:
+        from transformers import AutoTokenizer
+        return AutoTokenizer.from_pretrained(self.dir_model)
+
     # used for GPT-2 BPE and WordPiece vocabs
     def get_vocab_base(self) -> tuple[list[str], list[int], str]:
         tokens: list[str] = []
         toktypes: list[int] = []
 
-        from transformers import AutoTokenizer
-        tokenizer = AutoTokenizer.from_pretrained(self.dir_model)
+        tokenizer = self.load_tokenizer()
         assert tokenizer is not None
         vocab_size = self.hparams.get("vocab_size", len(tokenizer.vocab))
-        assert max(tokenizer.vocab.values()) < vocab_size
+        # an added token past the embedding table has no weights, the model cannot take it
+        outside = {t for t, i in tokenizer.vocab.items() if i >= vocab_size}
+        assert outside <= set(tokenizer.get_added_vocab())
+        if outside:
+            logger.warning(f"Leaving out added tokens without an embedding: {sorted(outside)}")
 
         tokpre = self.get_vocab_base_pre(tokenizer)
 
@@ -2339,6 +2353,9 @@ class TextModel(ModelBase):
         if chkhsh == "6e040dfe72e4b85855588c53acf4909ac4e98e55bc3a33cd7db499180dc42a78":
             # ref: https://huggingface.co/Aleph-Alpha/Kolibri-1
             res = "qwen2"
+        if chkhsh == "dd29ddb08bd5e061e622ac26801218dec521be7d720b7a10fc7abcb2c42a7221":
+            # ref: https://huggingface.co/software-mansion/Reverb-TTS
+            res = "qwen2"
         if chkhsh == "b3d1dd861f1d4c5c0d2569ce36baf3f90fe8a102db3de50dd71ff860d91be3df":
             # ref: https://huggingface.co/aari1995/German_Semantic_V3
             res = "jina-v2-de"
@@ -2347,6 +2364,9 @@ class TextModel(ModelBase):
             res = "gpt-2"
         if chkhsh == "df1bc34a6366466bcb36a9a1b1cc0afdb08cfe21c9250602c930f159085390a9":
             # ref: https://huggingface.co/Lernex/Metis-1.6-Logos
+            res = "gpt-2"
+        if chkhsh == "e3601052bbf874e4485e8446b502a3b7c0ddf997401909d8171be9296a691bb6":
+            # ref: https://huggingface.co/empero-ai/Quark-150M-32K-Base
             res = "gpt-2"
         if chkhsh == "9e454714343b69b99b71795c1d27a68c2a1d15dab111f4d353109f966af29da7":
             # ref: https://huggingface.co/LiquidAI/LFM2.5-8B-A1B
@@ -2360,6 +2380,15 @@ class TextModel(ModelBase):
         if chkhsh == "1f9825a388f700a6b591722f17d470cbbcf10973ece35d2fd14239a14110ae1a":
             # ref: https://huggingface.co/IFM/K2-Horizon-0.9B
             res = "k2-horizon"
+        if chkhsh == "a39372c92460bbbac950b7bc25ddc61768b9aa10ae4bd07d3336ef66f6b9fd41":
+            # ref: https://huggingface.co/jingyaogong/minimind-3
+            res = "gpt-2"
+        if chkhsh == "3cf38efd6f790de87c7d3e13011317a2614120ad3fea535981509eef7e153699":
+            # ref: https://huggingface.co/GeneralReasoning/Relic-Y2K-20B-Chat
+            res = "gpt-2"
+        if chkhsh == "a39372c92460bbbac950b7bc25ddc61768b9aa10ae4bd07d3336ef66f6b9fd41":
+            # ref: https://huggingface.co/jingyaogong/minimind-3
+            res = "gpt-2"
         if chkhsh == "0ef9807a4087ebef797fc749390439009c3b9eda9ad1a097abbe738f486c01e5":
             # ref: https://huggingface.co/meta-llama/Meta-Llama-3-8B
             res = "llama-bpe"
@@ -2531,11 +2560,17 @@ class TextModel(ModelBase):
         if chkhsh == "49fc0303c9e0d2c2c565c510f64b2d9b271276acdcdadff733249eda9f7d59df":
             # ref: https://huggingface.co/arcee-ai/Trinity-Tokenizer
             res = "afmoe"
+        if chkhsh == "27d87c17bcffe5262a1e80b2ceb9a5e002c4f8a17d796fd5afac9180dd8bd96e":
+            # ref: https://huggingface.co/meituan-longcat/LongCat-Flash-Chat
+            res = "longcat"
         if chkhsh == "9b1be57e70d20d9501b2b3186e792d81181ae36ada3903c26f9fea418cf87206":
             # ref: https://huggingface.co/inclusionAI/Ling-mini-base-2.0
             res = "bailingmoe2"
         if chkhsh == "53e325976a6e142379c19b09afcae354f2f496f147afa8f9e189a33fe4e3024e":
             # ref: https://huggingface.co/ibm-granite/granite-docling-258M
+            res = "granite-docling"
+        if chkhsh == "0805c4d30f99d84821d28b9f46ed09b3e829ba09e1c34fba4a93055214b79bdc":
+            # ref: https://huggingface.co/ibm-granite/granite-docling-v2-2b
             res = "granite-docling"
         if chkhsh == "f4f37b6c8eb9ea29b3eac6bb8c8487c5ab7885f8d8022e67edc1c68ce8403e95":
             # ref: https://huggingface.co/MiniMaxAI/MiniMax-M2
@@ -2603,6 +2638,21 @@ class TextModel(ModelBase):
         if chkhsh == "ffdae2f611dc6903980be2fbb108467cb97376d7d03cd332bb7e2602f87fa1f1":
             # ref: https://huggingface.co/KRAFTON/Raon-1-mini-preview
             res = "raon"
+        if chkhsh == "a7cafb5f55b1a0c289dfcbe964388ba449cb6bf373d5fe8f356185e84e5888c7":
+            # ref: https://huggingface.co/skt/A.X-K2
+            res = "axk2"
+        if chkhsh == "a8594e3edff7c29c003940395316294b2c623e09894deebbc65f33f1515df79e":
+            # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B
+            res = "hyperclovax"
+        if chkhsh == "e913abe989292f72d64788716f362bb67b0e70798683e0bcd0e8cb016ee680a0":
+            # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B
+            res = "hyperclovax2"
+        if chkhsh == "6e7767720de836c6903c0e7dbff18a8d3f76b4f2d062ffc05323258604460f26":
+            # ref: https://huggingface.co/nanochat-students/nanochat-d20
+            res = "nanochat"
+        if chkhsh == "01afdd8ef5978ceb978175f65f846c9773537eeb4ae45ab9c5242bd8bf2224a6":
+            # ref: https://huggingface.co/BILGEM-AI/Bilge-9B-base
+            res = "bilge"
 
         if res is None:
             logger.warning("\n")
@@ -3633,6 +3683,10 @@ def get_model_architecture(hparams: dict[str, Any], model_type: ModelType) -> st
     # Kimi-Linear-48B architecture and cannot load K3 (no attention residuals,
     # latent MoE, situ, ...). Route on the top-level architecture instead.
     if model_type == ModelType.TEXT and arch in ("NEOChatModel", "StepVLForConditionalGeneration", "Sarashina2VisionForCausalLM", "Exaone4_5_ForConditionalGeneration", "Step3p7ForConditionalGeneration", "KimiK3ForConditionalGeneration", "KimiK31ForConditionalGeneration", "Nemotron3_5TranscribeForConditionalGeneration", "HiggsAudio3Model"):
+        return arch
+
+    # the vision_config names the plain Qwen2.5-VL encoder, but the projector after it is different
+    if model_type == ModelType.MMPROJ and arch == "HyperCLOVAXVisionV2ForConditionalGeneration":
         return arch
 
     # if "architectures" is found in the sub-config, use that instead

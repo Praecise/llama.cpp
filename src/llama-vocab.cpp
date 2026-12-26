@@ -318,6 +318,13 @@ struct llm_tokenizer_bpe : llm_tokenizer {
                     "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
                 };
                 break;
+            case LLAMA_VOCAB_PRE_TYPE_LONGCAT:
+                regex_exprs = {
+                    "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+                    " ?[！-／：-～‘-‟　-。《》「」【】]+",
+                    "[一-龥ࠀ-一가-퟿]+",
+                };
+                break;
             case LLAMA_VOCAB_PRE_TYPE_DEEPSEEK_LLM:
                 regex_exprs = {
                     "[\r\n]",
@@ -334,6 +341,19 @@ struct llm_tokenizer_bpe : llm_tokenizer {
             case LLAMA_VOCAB_PRE_TYPE_HY_V4:
                 regex_exprs = {
                     "\\p{N}{1,3}",
+                    "[一-龥぀-ゟ゠-ヿ]+",
+                    "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+",
+                };
+                break;
+            case LLAMA_VOCAB_PRE_TYPE_NANOCHAT:
+                regex_exprs = {
+                    "(?:'[sSdDmMtT]|'[lL][lL]|'[vV][eE]|'[rR][eE])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,2}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+",
+                };
+                break;
+            case LLAMA_VOCAB_PRE_TYPE_HYPERCLOVAX2:
+                // deepseek-v3 with one digit per piece
+                regex_exprs = {
+                    "\\p{N}",
                     "[一-龥぀-ゟ゠-ヿ]+",
                     "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+",
                 };
@@ -399,6 +419,12 @@ struct llm_tokenizer_bpe : llm_tokenizer {
                     // original regex from tokenizer.json
                     // "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
                     "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+                };
+                break;
+            case LLAMA_VOCAB_PRE_TYPE_BILGE:
+                regex_exprs = {
+                    // original regex from tokenizer.json (llama3 without the English contractions)
+                    "[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
                 };
                 break;
             case LLAMA_VOCAB_PRE_TYPE_RAON:
@@ -612,6 +638,15 @@ struct llm_tokenizer_bpe : llm_tokenizer {
                     "\\S+",
                 };
                 byte_encode = false;
+                break;
+            case LLAMA_VOCAB_PRE_TYPE_AXK2:
+                regex_exprs = {
+                    // original regexes from tokenizer.json - runs of CJK/kana are isolated first
+                    // "[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+"
+                    // "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+                    "[一-龥぀-ゟ゠-ヿ]+",
+                    "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+                };
                 break;
             default:
                 // default regex for BPE tokenization pre-processing
@@ -2508,6 +2543,15 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_DEEPSEEK3_LLM;
                 clean_spaces = false;
             } else if (
+                    tokenizer_pre == "nanochat") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_NANOCHAT;
+                clean_spaces = false;
+                ignore_merges = true;
+            } else if (
+                    tokenizer_pre == "hyperclovax2") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_HYPERCLOVAX2;
+                clean_spaces = false;
+            } else if (
                     tokenizer_pre == "spark2_5") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_SPARK2_5;
                 clean_spaces = false;
@@ -2584,6 +2628,9 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
             } else if (tokenizer_pre == "raon") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_RAON;
                 clean_spaces = false;
+            } else if (tokenizer_pre == "bilge") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_BILGE;
+                clean_spaces = false;
             } else if (
                     tokenizer_pre == "qwen35") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN35;
@@ -2600,7 +2647,8 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
                 tokenizer_pre == "olmo") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_OLMO;
             } else if (
-                tokenizer_pre == "dbrx") {
+                tokenizer_pre == "dbrx" ||
+                tokenizer_pre == "hyperclovax") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_DBRX;
                 clean_spaces = false;
             } else if (
@@ -2720,6 +2768,10 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_GRANITE_DOCLING;
                 clean_spaces = false;
             } else if (
+                tokenizer_pre == "longcat") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_LONGCAT;
+                clean_spaces = false;
+            } else if (
                 tokenizer_pre == "bailingmoe" ||
                 tokenizer_pre == "bailingmoe2" ||
                 tokenizer_pre == "llada-moe") {
@@ -2792,6 +2844,10 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
             } else if (
                 tokenizer_pre == "zonos3") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_ZONOS3;
+                clean_spaces = false;
+            } else if (
+                tokenizer_pre == "axk2") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_AXK2;
                 clean_spaces = false;
             } else {
                 throw std::runtime_error(format("unknown pre-tokenizer type: '%s'", tokenizer_pre.c_str()));
@@ -3532,6 +3588,12 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
             }
             for (const auto * token : {"<unk>", "<s>", "<|endoftext|>"}) {
                 _set_token_attr(token, LLAMA_TOKEN_ATTR_RSTRIP, false);
+            }
+        } else if (general_arch == "aion") {
+            for (const auto * token : {"<|assistant|>", "<|end|>", "<|user|>", "<|system|>", "<|tool|>", "<|/tool|>", "<|tool_call|>", "<|/tool_call|>", "<|tool_response|>", "<|tag|>"}) {
+                if (token_to_id.count(token) > 0) {
+                    _set_token_attr(token, LLAMA_TOKEN_ATTR_RSTRIP, true);
+                }
             }
         } else if (_contains_any(model_name, {"modern-bert"})) {
             if (token_to_id.count("[MASK]") == 0 ) {

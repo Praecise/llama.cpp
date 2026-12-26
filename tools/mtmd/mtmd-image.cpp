@@ -33,6 +33,65 @@ void mtmd_image_preproc_out::append_overview(const mtmd_hparams & hparams, const
     }
 }
 
+// cv2.INTER_CUBIC on float32 pixels, without antialiasing or clipping
+void mtmd_image_f32::resize_bicubic_opencv(const mtmd_image_u8 & img, mtmd_image_size size) {
+    const auto src = img.get_size();
+    if (src == size) {
+        from_u8(img);
+        return;
+    }
+    set_size(size, img.is_placeholder(), false);
+    if (img.is_placeholder()) {
+        return;
+    }
+
+    struct filter {
+        int idx[4];
+        float w[4];
+    };
+    auto filters = [](int in, int out) {
+        std::vector<filter> result(out);
+        const double scale = double(in) / out;
+        constexpr float a = -0.75f;
+        for (int i = 0; i < out; ++i) {
+            const float pos = (i + 0.5) * scale - 0.5;
+            const int base = int(std::floor(pos));
+            const float x = pos - base;
+            const float y = 1.0f - x;
+            auto & f = result[i];
+            for (int j = 0; j < 4; ++j) {
+                f.idx[j] = std::max(0, std::min(base + j - 1, in - 1));
+            }
+            f.w[0] = a*x*y*y;
+            f.w[1] = ((a + 2)*x - (a + 3))*x*x + 1;
+            f.w[2] = ((a + 2)*y - (a + 3))*y*y + 1;
+            f.w[3] = 1 - f.w[0] - f.w[1] - f.w[2];
+        }
+        return result;
+    };
+
+    const auto cols = filters(src.width,  size.width);
+    const auto rows = filters(src.height, size.height);
+    size_t offset = 0;
+    for (const auto & row : rows) {
+        for (const auto & col : cols) {
+            float rgb[3] = {};
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    const auto pixel = img.get_pixel(col.idx[i], row.idx[j]);
+                    const float w = col.w[i] * row.w[j];
+                    for (int c = 0; c < 3; ++c) {
+                        rgb[c] += pixel[c] * w;
+                    }
+                }
+            }
+            for (float v : rgb) {
+                buf[offset++] = v / 255.0f;
+            }
+        }
+    }
+}
+
 // set of tools to manipulate images
 // in the future, we can have HW acceleration by allowing this struct to access 3rd party lib like imagick or opencv
 struct img_tool {
@@ -1150,11 +1209,17 @@ mtmd_image_preproc_out mtmd_image_preprocessor_glm5v::preprocess(const mtmd_imag
 mtmd_image_size mtmd_image_preprocessor_longest_edge::get_target_size(const mtmd_hparams & hparams, const mtmd_image_size & original_size) {
     GGML_ASSERT(hparams.image_longest_edge > 0);
     mtmd_image_size size = original_size;
-    if (hparams.image_floor_before_align) {
+    if (hparams.image_floor_before_align || hparams.image_round_half_even) {
         const double ratio = double(std::max(size.width, size.height)) / hparams.image_longest_edge;
         if (ratio > 1.0) {
-            size.width  = static_cast<int>(std::floor(size.width / ratio));
-            size.height = static_cast<int>(std::floor(size.height / ratio));
+            auto resize = [&](int edge) {
+                if (hparams.image_round_half_even) {
+                    return std::max(1, static_cast<int>(std::nearbyint(edge / ratio)));
+                }
+                return static_cast<int>(std::floor(edge / ratio));
+            };
+            size.width  = resize(size.width);
+            size.height = resize(size.height);
             if (size.width <= 0 || size.height <= 0) {
                 throw std::runtime_error("image dimensions must be positive after resizing");
             }
@@ -1175,14 +1240,18 @@ mtmd_image_size mtmd_image_preprocessor_longest_edge::get_target_size(const mtmd
 }
 
 mtmd_image_preproc_out mtmd_image_preprocessor_longest_edge::preprocess(const mtmd_image_u8 & img) const {
-    mtmd_image_u8 resized_image;
     const mtmd_image_size target_size = get_target_size(hparams, img.get_size());
-    img_tool::resize(img, resized_image, target_size,
-                        hparams.image_resize_algo,
-                        hparams.image_resize_pad,
-                        hparams.image_pad_color);
     mtmd_image_preproc_out output;
-    output.append(hparams, resized_image, true);
+    if (hparams.image_resize_algo & RESIZE_ALGO_FLAG_OPENCV) {
+        GGML_ASSERT(hparams.image_resize_algo == (RESIZE_ALGO_BICUBIC | RESIZE_ALGO_FLAG_OPENCV));
+        mtmd_image_f32 resized;
+        resized.resize_bicubic_opencv(img, target_size);
+        output.append(hparams, resized);
+    } else {
+        mtmd_image_u8 resized;
+        img_tool::resize(img, resized, target_size, hparams.image_resize_algo, hparams.image_resize_pad, hparams.image_pad_color);
+        output.append(hparams, resized);
+    }
     return output;
 }
 
@@ -1517,6 +1586,97 @@ mtmd_image_preprocessor_llava_uhd::slice_instructions mtmd_image_preprocessor_co
         }
     }
     const mtmd_image_size grid = grid_up.width > 0 ? grid_up : grid_down;
+
+    slice_instructions inst;
+    inst.overview_size = { tile, tile };
+    inst.refined_size  = { tile * grid.width, tile * grid.height };
+    inst.grid_size     = grid;
+    if (grid.width * grid.height > 1) {
+        for (int y = 0; y < grid.height; y++) {
+            for (int x = 0; x < grid.width; x++) {
+                inst.slices.push_back({ x * tile, y * tile, { tile, tile } });
+            }
+        }
+    }
+    return inst;
+}
+
+//
+// mtmd_image_preprocessor_granite_docling
+//
+
+mtmd_image_preproc_out mtmd_image_preprocessor_granite_docling::preprocess(const mtmd_image_u8 & img) const {
+    const auto inst = get_slice_instructions(img.get_size());
+    auto sliced = slice_image(img, inst);
+
+    mtmd_image_preproc_out output;
+    if (sliced.slices.empty()) {
+        // a single tile has its own prompt layout, it is not a thumbnail
+        output.append(hparams, sliced.overview, true);
+        return output;
+    }
+    output.append(hparams, sliced.slices, true);
+    output.append_overview(hparams, sliced.overview, true);
+    output.grid_x = inst.grid_size.width;
+    output.grid_y = inst.grid_size.height;
+    return output;
+}
+
+mtmd_image_size mtmd_image_preprocessor_granite_docling::get_grid(const mtmd_image_size & original_size, int max_tiles) const {
+    // the vocabulary has <row_i_col_j> markers up to 16x16
+    const int    max_side = std::min(max_tiles, 16);
+    const double tile     = hparams.image_size;
+    const double aspect   = (double) original_size.width / original_size.height;
+    const double area     = (double) original_size.width * original_size.height;
+
+    double          best_diff = std::numeric_limits<double>::max();
+    mtmd_image_size best      = { 1, 1 };
+
+    // grids are visited by tile count, then by width, same order as HF for ties
+    for (int n = hparams.preproc_min_tiles; n <= max_tiles; n++) {
+        for (int w = 1; w <= max_side; w++) {
+            if (n % w != 0 || n / w > max_side) {
+                continue;
+            }
+            const int    h    = n / w;
+            const double diff = std::abs(aspect - (double) w / h);
+            if (diff < best_diff) {
+                best_diff = diff;
+                best      = { w, h };
+            } else if (diff == best_diff && area > 0.5 * tile * tile * n) {
+                best = { w, h };
+            }
+        }
+    }
+    return best;
+}
+
+int mtmd_image_preprocessor_granite_docling::get_max_tiles(const mtmd_image_size & original_size) const {
+    const int   max_tiles  = hparams.preproc_max_tiles;
+    const int   dense      = hparams.preproc_dense_max_tiles;
+    const float max_scale  = hparams.preproc_dense_max_scale;
+    const float min_aspect = hparams.preproc_dense_min_aspect;
+    const float max_aspect = hparams.preproc_dense_max_aspect;
+
+    if (max_tiles <= 1 || dense <= 0 || (max_scale <= 0.0f && min_aspect <= 0.0f)) {
+        return max_tiles;
+    }
+    const double aspect = (double) original_size.width / original_size.height;
+    if ((min_aspect > 0.0f && aspect <= min_aspect) || (max_aspect > 0.0f && aspect > max_aspect)) {
+        return max_tiles;
+    }
+    if (max_scale > 0.0f) {
+        const mtmd_image_size grid = get_grid(original_size, max_tiles);
+        if ((double) grid.width * hparams.image_size / original_size.width >= max_scale) {
+            return max_tiles;
+        }
+    }
+    return dense;
+}
+
+mtmd_image_preprocessor_llava_uhd::slice_instructions mtmd_image_preprocessor_granite_docling::get_slice_instructions(const mtmd_image_size & original_size) const {
+    const int tile = hparams.image_size;
+    const mtmd_image_size grid = get_grid(original_size, get_max_tiles(original_size));
 
     slice_instructions inst;
     inst.overview_size = { tile, tile };
@@ -2230,6 +2390,154 @@ mtmd_image_preproc_out mtmd_image_preprocessor_granite::preprocess(const mtmd_im
     entry.anyres.grid_y  = grid_y;
     entry.anyres.orig_nx = orig_size.width;
     entry.anyres.orig_ny = orig_size.height;
+    return output;
+}
+
+//
+// mtmd_image_preprocessor_nemotron_parse
+//
+
+mtmd_image_preproc_out mtmd_image_preprocessor_nemotron_parse::preprocess(const mtmd_image_u8 & img) const {
+    const int max_w = hparams.preproc_image_width;
+    const int max_h = hparams.image_size;
+
+    // only shrink
+    int w = img.get_size().width;
+    int h = img.get_size().height;
+    const double ratio = (double) w / h;
+    if (h > max_h) {
+        h = max_h;
+        w = std::max(1, (int) (h * ratio));
+    }
+    if (w > max_w) {
+        w = max_w;
+        h = std::max(1, (int) (w / ratio));
+    }
+
+    mtmd_image_u8 resized;
+    img_tool::resize(img, resized, { w, h }, hparams.image_resize_algo, PAD_NONE);
+
+    // white page, image in the center
+    mtmd_image_u8 page;
+    page.set_size({ max_w, max_h }, img.is_placeholder());
+    if (!img.is_placeholder()) {
+        const int off_x = (max_w - w) / 2;
+        const int off_y = (max_h - h) / 2;
+        for (int y = 0; y < max_h; y++) {
+            for (int x = 0; x < max_w; x++) {
+                const bool inside = x >= off_x && x < off_x + w && y >= off_y && y < off_y + h;
+                page.set_pixel(x, y, inside ? resized.get_pixel(x - off_x, y - off_y) : std::array<uint8_t, 3>{ 255, 255, 255 });
+            }
+        }
+    }
+
+    mtmd_image_preproc_out output;
+    output.append(hparams, page, true);
+    return output;
+}
+
+//
+// mtmd_image_preprocessor_molmo2
+//
+
+// bilinear without antialiasing, torch.nn.functional.interpolate(align_corners=False)
+static mtmd_image_u8 resize_bilinear_no_antialias(const mtmd_image_u8 & src, const mtmd_image_size & size) {
+    struct sample { int i0, i1; float w; };
+    const auto samples = [](int n_src, int n_dst) {
+        std::vector<sample> res(n_dst);
+        const float scale = (float) n_src / n_dst;
+        for (int i = 0; i < n_dst; i++) {
+            const float x  = std::max(0.0f, (i + 0.5f) * scale - 0.5f);
+            const int   i0 = std::min((int) x, n_src - 1);
+            res[i] = { i0, std::min(i0 + 1, n_src - 1), x - i0 };
+        }
+        return res;
+    };
+    const auto xs = samples(src.get_size().width,  size.width);
+    const auto ys = samples(src.get_size().height, size.height);
+
+    mtmd_image_u8 dst;
+    dst.set_size(size, src.is_placeholder());
+    if (src.is_placeholder()) {
+        return dst;
+    }
+    for (int y = 0; y < size.height; y++) {
+        for (int x = 0; x < size.width; x++) {
+            const auto p00 = src.get_pixel(xs[x].i0, ys[y].i0);
+            const auto p01 = src.get_pixel(xs[x].i1, ys[y].i0);
+            const auto p10 = src.get_pixel(xs[x].i0, ys[y].i1);
+            const auto p11 = src.get_pixel(xs[x].i1, ys[y].i1);
+            std::array<uint8_t, 3> out;
+            for (int c = 0; c < 3; c++) {
+                const float top = p00[c] + (p01[c] - p00[c]) * xs[x].w;
+                const float bot = p10[c] + (p11[c] - p10[c]) * xs[x].w;
+                out[c] = (uint8_t) std::nearbyint(std::min(255.0f, std::max(0.0f, top + (bot - top) * ys[y].w)));
+            }
+            dst.set_pixel(x, y, out);
+        }
+    }
+    return dst;
+}
+
+mtmd_image_preproc_out mtmd_image_preprocessor_molmo2::preprocess(const mtmd_image_u8 & img) const {
+    const mtmd_image_size orig = img.get_size();
+    const int tile   = hparams.image_size;
+    const int margin = 2 * hparams.preproc_overlap_patches * hparams.patch_size;
+    const int window = tile - margin;
+
+    // the least upscale, or the least downscale if every grid needs one
+    int   grid_x = 1;
+    int   grid_y = 1;
+    float best   = 0.0f;
+    bool  best_up = false;
+    for (int n = 1; n <= hparams.preproc_max_tiles; n++) {
+        for (int h = 1; h <= n; h++) {
+            if (n % h != 0) {
+                continue;
+            }
+            const int   w     = n / h;
+            // an image smaller than the margins has a size of zero or less here
+            const float scale = std::min((float) (h * window) / (orig.height - margin), (float) (w * window) / (orig.width - margin));
+            const bool  up    = scale >= 1.0f;
+            const bool  first = n == 1;
+            if (first || (up && !best_up) || (up && scale < best) || (!up && !best_up && scale > best)) {
+                best    = scale;
+                best_up = up;
+                grid_x  = w;
+                grid_y  = h;
+            }
+        }
+    }
+
+    const mtmd_image_u8 overview = resize_bilinear_no_antialias(img, { tile, tile });
+    const mtmd_image_u8 canvas   = resize_bilinear_no_antialias(img, { grid_x * window + margin, grid_y * window + margin });
+
+    mtmd_image_u8 stacked;
+    stacked.set_size({ tile, tile * (1 + grid_x * grid_y) }, img.is_placeholder());
+    const auto copy_tile = [&](const mtmd_image_u8 & src, int src_x, int src_y, int dst_idx) {
+        if (src.is_placeholder()) {
+            return;
+        }
+        for (int y = 0; y < tile; y++) {
+            for (int x = 0; x < tile; x++) {
+                stacked.set_pixel(x, dst_idx * tile + y, src.get_pixel(src_x + x, src_y + y));
+            }
+        }
+    };
+    copy_tile(overview, 0, 0, 0);
+    for (int ty = 0; ty < grid_y; ty++) {
+        for (int tx = 0; tx < grid_x; tx++) {
+            copy_tile(canvas, tx * window, ty * window, 1 + ty * grid_x + tx);
+        }
+    }
+
+    mtmd_image_preproc_out output;
+    output.append(hparams, stacked, true);
+    auto & entry = output.entries.back();
+    entry.anyres.grid_x  = grid_x;
+    entry.anyres.grid_y  = grid_y;
+    entry.anyres.orig_nx = orig.width;
+    entry.anyres.orig_ny = orig.height;
     return output;
 }
 

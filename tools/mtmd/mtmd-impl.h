@@ -5,6 +5,7 @@
 #include "gguf.h"
 #include "mtmd.h"
 
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cmath>
@@ -56,6 +57,12 @@
 #define KEY_IMAGE_MAX_PIXELS        "clip.vision.image_max_pixels"
 #define KEY_PREPROC_MIN_TILES       "clip.vision.preproc_min_tiles"
 #define KEY_PREPROC_MAX_TILES       "clip.vision.preproc_max_tiles"
+#define KEY_PREPROC_IMAGE_WIDTH      "clip.vision.preproc_image_width"
+#define KEY_PREPROC_OVERLAP_PATCHES  "clip.vision.preproc_overlap_patches"
+#define KEY_PREPROC_DENSE_MAX_TILES  "clip.vision.preproc_dense_max_tiles"
+#define KEY_PREPROC_DENSE_MAX_SCALE  "clip.vision.preproc_dense_max_scale"
+#define KEY_PREPROC_DENSE_MIN_ASPECT "clip.vision.preproc_dense_min_aspect"
+#define KEY_PREPROC_DENSE_MAX_ASPECT "clip.vision.preproc_dense_max_aspect"
 #define KEY_PREPROC_IMAGE_SIZE      "clip.vision.preproc_image_size"
 #define KEY_PREPROC_TILE_SIZE       "clip.vision.preproc_tile_size"
 #define KEY_PREPROC_MAX_PIXELS_TOLERANCE "clip.vision.preproc_max_pixels_tolerance"
@@ -121,6 +128,8 @@
 #define KEY_GEN_AUDIO_TOP_K          "clip.gen.audio.sampling.top_k"
 #define KEY_GEN_AUDIO_PENALTY_REPEAT "clip.gen.audio.sampling.penalty_repeat"
 #define KEY_GEN_AUDIO_PENALTY_LAST_N "clip.gen.audio.sampling.penalty_last_n"
+#define KEY_GEN_AUDIO_EOS_THRESHOLD  "clip.gen.audio.eos_threshold"
+#define KEY_GEN_AUDIO_FLOW_TIME_RMS_NORM "clip.gen.audio.flow.time_rms_norm"
 #define KEY_AUDIO_SUBSMPL_FACTOR   "clip.audio.subsampling_factor"
 
 // nemotron transcribe
@@ -134,6 +143,7 @@
 
 #define TN_POS_EMBD        "%s.position_embd.weight"
 #define TN_CLASS_EMBD      "v.class_embd"
+#define TN_CLASS_ROPE      "v.class_rope" // rope angles of the class embedding
 #define TN_CLASS_POS_EMBD  "v.class_position_embd.weight"
 #define TN_PATCH_EMBD      "v.patch_embd.weight"  // not rename tensor with ".0" postfix for backward compat
 #define TN_PATCH_EMBD_1    "v.patch_embd.weight.1"
@@ -171,6 +181,16 @@
 #define TN_MM_GATE         "mm.gate.%s"
 #define TN_MM_DOWN         "mm.down.%s"
 #define TN_MM_POST_NORM    "mm.post_norm.%s"
+#define TN_MM_MID_NORM     "mm.mid_norm.%s"         // granite docling
+#define TN_MM_VISUAL_EMBD  "mm.visual_embd.weight"  // ovis2.5
+#define TN_MM_TOK_EMBD     "mm.token_embd.%s"       // molmo2
+#define TN_MM_POOL_Q       "mm.pool.q.%s"           // molmo2
+#define TN_MM_POOL_K       "mm.pool.k.%s"           // molmo2
+#define TN_MM_POOL_V       "mm.pool.v.%s"           // molmo2
+#define TN_MM_POOL_O       "mm.pool.out.%s"         // molmo2
+#define TN_MM_POOL_POS     "mm.pool.position_embd.%s" // molmo3
+#define TN_MM_PATCH_POS    "mm.patch_position.%s"   // molmo3
+#define TN_MM_POS_EMBD     "mm.position_embd.%s"    // granite docling
 #define TN_MVLM_PROJ_MLP   "mm.model.mlp.%d.%s"
 #define TN_MVLM_PROJ_BLOCK "mm.model.mb_block.%d.block.%d.%s"
 #define TN_MVLM_PROJ_PEG   "mm.model.peg.%d.%s"
@@ -415,6 +435,7 @@
 #define TN_FFN_NORM        "%s.blk.%d.ffn_norm.%s"
 #define TN_FFN_NORM_1      "%s.blk.%d.ffn_norm_1.%s"
 #define TN_FFN_UP_1        "%s.blk.%d.ffn_up_1.%s"
+#define TN_FFN_GATE_1      "%s.blk.%d.ffn_gate_1.%s"
 #define TN_FFN_DOWN_1      "%s.blk.%d.ffn_down_1.%s"
 #define TN_POS_BIAS_U      "%s.blk.%d.pos_bias_u"
 #define TN_POS_BIAS_V      "%s.blk.%d.pos_bias_v"
@@ -576,6 +597,7 @@ enum projector_type {
     PROJECTOR_TYPE_GEMMA4A,
     PROJECTOR_TYPE_GEMMA4UV,
     PROJECTOR_TYPE_GEMMA4UA,
+    PROJECTOR_TYPE_PALIGEMMA,
     PROJECTOR_TYPE_PHI4,
     PROJECTOR_TYPE_IDEFICS3,
     PROJECTOR_TYPE_PIXTRAL,
@@ -629,10 +651,20 @@ enum projector_type {
     PROJECTOR_TYPE_MINICPM_OCR_1_0,
     PROJECTOR_TYPE_GRANITE_SPEECH,
     PROJECTOR_TYPE_NEMOTRON_TRANSCRIBE,
+    PROJECTOR_TYPE_COHERE_ASR_V2,
     PROJECTOR_TYPE_MIMOVL,
     PROJECTOR_TYPE_MAGEVL,
+    PROJECTOR_TYPE_ERNIE45VL,
+    PROJECTOR_TYPE_LLAVA_OV15,
+    PROJECTOR_TYPE_VIDEOLLAMA3,
+    PROJECTOR_TYPE_HCXVL,
     PROJECTOR_TYPE_MINIMAX_M3,
     PROJECTOR_TYPE_GRANITE4_VISION,
+    PROJECTOR_TYPE_GRANITE_DOCLING,
+    PROJECTOR_TYPE_GOT_OCR2,
+    PROJECTOR_TYPE_MOLMO2,
+    PROJECTOR_TYPE_OVIS2_5,
+    PROJECTOR_TYPE_NEMOTRON_PARSE,
     PROJECTOR_TYPE_MIMO_AUDIO,
     PROJECTOR_TYPE_QWEN3TTS_SPKENC,
     PROJECTOR_TYPE_QWEN3TTS_GEN,
@@ -651,6 +683,8 @@ enum projector_type {
     PROJECTOR_TYPE_YUE2_GEN,
     PROJECTOR_TYPE_VOXCPM2_GEN,
     PROJECTOR_TYPE_VOXCPM2_SPKENC,
+    PROJECTOR_TYPE_REVERB_GEN,
+    PROJECTOR_TYPE_REVERB_SPKENC,
     PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN,
     PROJECTOR_TYPE_FISH_S2_GEN,
     PROJECTOR_TYPE_FISH_S2_SPKENC,
@@ -684,6 +718,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_GEMMA4A,           "gemma4a"},
     { PROJECTOR_TYPE_GEMMA4UV,          "gemma4uv"},
     { PROJECTOR_TYPE_GEMMA4UA,          "gemma4ua"},
+    { PROJECTOR_TYPE_PALIGEMMA,         "paligemma"},
     { PROJECTOR_TYPE_PHI4,              "phi4"},
     { PROJECTOR_TYPE_IDEFICS3,          "idefics3"},
     { PROJECTOR_TYPE_PIXTRAL,           "pixtral"},
@@ -735,10 +770,20 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_MINICPM_OCR_1_0,   "minicpm_ocr_1_0"},
     { PROJECTOR_TYPE_GRANITE_SPEECH,    "granite_speech"},
     { PROJECTOR_TYPE_NEMOTRON_TRANSCRIBE, "nemotron_transcribe"},
+    { PROJECTOR_TYPE_COHERE_ASR_V2,     "cohere_asr_v2"},
     { PROJECTOR_TYPE_MIMOVL,            "mimovl"},
     { PROJECTOR_TYPE_MAGEVL,            "magevl"},
+    { PROJECTOR_TYPE_ERNIE45VL,         "ernie45vl"},
+    { PROJECTOR_TYPE_LLAVA_OV15,        "llava_ov1.5"},
+    { PROJECTOR_TYPE_VIDEOLLAMA3,       "videollama3"},
+    { PROJECTOR_TYPE_HCXVL,             "hcxvl"},
     { PROJECTOR_TYPE_MINIMAX_M3,        "minimax_m3"},
     { PROJECTOR_TYPE_GRANITE4_VISION,   "granite4_vision"},
+    { PROJECTOR_TYPE_GRANITE_DOCLING,   "granite_docling"},
+    { PROJECTOR_TYPE_GOT_OCR2,          "got_ocr2"},
+    { PROJECTOR_TYPE_MOLMO2,            "molmo2"},
+    { PROJECTOR_TYPE_OVIS2_5,           "ovis2_5"},
+    { PROJECTOR_TYPE_NEMOTRON_PARSE,    "nemotron_parse"},
     { PROJECTOR_TYPE_MIMO_AUDIO,        "mimo_audio"},
     { PROJECTOR_TYPE_PARAKEET,          "parakeet"},
     { PROJECTOR_TYPE_QWEN3TTS_SPKENC,   "qwen3tts_spkenc"},
@@ -758,6 +803,8 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_YUE2_GEN,          "yue2_gen"},
     { PROJECTOR_TYPE_VOXCPM2_GEN,       "voxcpm2_gen"},
     { PROJECTOR_TYPE_VOXCPM2_SPKENC,    "voxcpm2_spkenc"},
+    { PROJECTOR_TYPE_REVERB_GEN,        "reverb_gen"},
+    { PROJECTOR_TYPE_REVERB_SPKENC,     "reverb_spkenc"},
     { PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN, "minimax_music3_gen"},
     { PROJECTOR_TYPE_FISH_S2_GEN,       "fish_s2_gen"},
     { PROJECTOR_TYPE_FISH_S2_SPKENC,    "fish_s2_spkenc"},
@@ -957,6 +1004,8 @@ struct mtmd_image_f32 {
         buf = new_buf;
     }
 
+    void resize_bicubic_opencv(const mtmd_image_u8 & img, mtmd_image_size size);
+
     void from_u8(const mtmd_image_u8 & img) {
         auto size = img.get_size();
         nx_ = size.width;
@@ -1010,6 +1059,56 @@ struct mtmd_image_f32 {
 
     size_t n_pixels() const {
         return (size_t) nx_ * (size_t) ny_;
+    }
+};
+
+// Molmo2, Molmo3: which patches every image token pools, and the order of the tokens
+// the image is a stack of tiles, [overview, tile(0,0), tile(0,1), ...], and the tiles overlap
+struct mtmd_molmo2_layout {
+    // tokens around the image, in the order of the "mm.token_embd" rows
+    enum token { TOK_COL, TOK_START, TOK_LOW_RES_START, TOK_END };
+
+    std::vector<int32_t> pool;  // n_merge^2 patch indices per image token, -1 is padding
+    std::vector<int32_t> pos;   // (view, row, column) of every entry of pool
+    std::vector<int32_t> order; // index of an image token, or -1 - token
+
+    mtmd_molmo2_layout(int side, int overlap, int merge, int grid_x, int grid_y) {
+        add_grid(side, side, merge, TOK_LOW_RES_START, 0, [side](int y, int x) { return y * side + x; });
+        if (grid_x <= 0 || grid_y <= 0) {
+            return;
+        }
+        const int window = side - 2 * overlap;
+        const auto tile_of = [&](int p, int n) { return std::min(std::max(p - overlap, 0) / window, n - 1); };
+        add_grid(window * grid_y + 2 * overlap, window * grid_x + 2 * overlap, merge, TOK_START, 1, [&](int y, int x) {
+            const int ty = tile_of(y, grid_y);
+            const int tx = tile_of(x, grid_x);
+            return (1 + ty * grid_x + tx) * side * side + (y - ty * window) * side + (x - tx * window);
+        });
+    }
+
+private:
+    template <typename F>
+    void add_grid(int h, int w, int merge, token start, int view, F patch) {
+        const int rows  = (h + merge - 1) / merge;
+        const int cols  = (w + merge - 1) / merge;
+        const int pad_y = (rows * merge - h) / 2;
+        const int pad_x = (cols * merge - w) / 2;
+        order.push_back(-1 - start);
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                order.push_back((int32_t) (pool.size() / (merge * merge)));
+                for (int i = 0; i < merge * merge; i++) {
+                    const int y = r * merge + i / merge - pad_y;
+                    const int x = c * merge + i % merge - pad_x;
+                    pool.push_back(y >= 0 && y < h && x >= 0 && x < w ? patch(y, x) : -1);
+                    pos.insert(pos.end(), { view, y, x });
+                }
+            }
+            if (view > 0) {
+                order.push_back(-1 - TOK_COL);
+            }
+        }
+        order.push_back(-1 - TOK_END);
     }
 };
 

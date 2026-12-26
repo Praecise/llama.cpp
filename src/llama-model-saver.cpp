@@ -8,6 +8,7 @@
 #include "llama.h"
 #include "llama-hparams.h"
 #include "llama-model.h"
+#include "models/models.h"
 #include "llama-vocab.h"
 
 #include <algorithm>
@@ -207,6 +208,10 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_MOE_LATENT_SIZE,                   hparams.moe_latent_size);
     add_kv(LLM_KV_EXPERT_SHARED_FEED_FORWARD_LENGTH, hparams.n_ff_shexp);
     add_kv(LLM_KV_EXPERT_CHUNK_FEED_FORWARD_LENGTH,  hparams.n_ff_chexp);
+    if (model->arch == LLM_ARCH_ERNIE4_5_VL_MOE) {
+        add_kv(LLM_KV_EXPERT_VISION_FEED_FORWARD_LENGTH, hparams.n_ff_exp_vision);
+        add_kv(LLM_KV_EXPERT_VISION_TOKEN_IDS, static_cast<const llama_model_ernie4_5_vl_moe *>(model)->vision_token_ids);
+    }
     add_kv(LLM_KV_SWIGLU_CLAMP, std::vector<float>(
             hparams.swiglu_clamp.begin(), hparams.swiglu_clamp.begin() + hparams.n_layer_all));
     add_kv(LLM_KV_SWIGLU_CLAMP_EXP, std::vector<float>(
@@ -217,6 +222,7 @@ void llama_model_saver::add_kv_from_model() {
     // add_kv(LLM_KV_TENSOR_DATA_LAYOUT,                ???);
     add_kv(LLM_KV_EXPERT_COUNT,                      hparams.n_expert);
     add_kv(LLM_KV_EXPERT_USED_COUNT,                 hparams.n_expert_used());
+    add_kv(LLM_KV_EXPERT_ZERO_COUNT,                 hparams.n_expert_zero);
     add_kv(LLM_KV_EXPERT_SHARED_COUNT,               hparams.n_expert_shared);
     add_kv(LLM_KV_EXPERT_GROUP_COUNT,                hparams.n_expert_groups);
     add_kv(LLM_KV_EXPERT_GROUP_USED_COUNT,           hparams.n_group_used);
@@ -307,6 +313,7 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_ATTENTION_KEY_LENGTH_MLA_SWA,      hparams.n_embd_head_k_mla_swa);
     add_kv(LLM_KV_ATTENTION_VALUE_LENGTH_MLA_SWA,    hparams.n_embd_head_v_mla_swa);
     add_kv(LLM_KV_ATTENTION_KV_LORA_RANK_SWA,        hparams.n_lora_kv_swa);
+    add_kv(LLM_KV_GATED_NORM_RANK,                   hparams.gated_norm_rank);
     add_kv(LLM_KV_ATTENTION_INDEXER_HEAD_COUNT,      hparams.indexer_n_head);
     add_kv(LLM_KV_ATTENTION_INDEXER_KEY_LENGTH,      hparams.indexer_head_size);
     add_kv(LLM_KV_ATTENTION_INDEXER_TOP_K,           hparams.indexer_top_k);
@@ -377,6 +384,11 @@ void llama_model_saver::add_kv_from_model() {
         }
     }
 
+    if (hparams.indexer_pool_block_size > 0) {
+        add_kv(LLM_KV_ATTENTION_INDEXER_CANDIDATE_TOP_K_BLOCKS, hparams.indexer_pool_n_blocks);
+        add_kv(LLM_KV_ATTENTION_INDEXER_CANDIDATE_BLOCK_SIZE,   hparams.indexer_pool_block_size);
+    }
+
     if (model->arch == LLM_ARCH_HY_V4_FLASH && hparams.ple_n_heads > 0) {
         add_kv(LLM_KV_ENGRAM_PAD_TOKEN_ID, hparams.engram_pad_id);
         add_kv(LLM_KV_ENGRAM_TOKEN_MAP,    model->engram_token_map);
@@ -390,7 +402,9 @@ void llama_model_saver::add_kv_from_model() {
                 ple_layers.push_back(il);
             }
         }
-        add_kv(LLM_KV_PLE_LAYERS,            ple_layers);
+        if (!ple_layers.empty()) {
+            add_kv(LLM_KV_PLE_LAYERS,        ple_layers);
+        }
         add_kv(LLM_KV_PLE_NGRAM_SIZE,        hparams.ple_ngram_size);
         add_kv(LLM_KV_PLE_HEADS_PER_NGRAM,   hparams.ple_heads_per_ngram);
         add_kv(LLM_KV_PLE_CONV_KERNEL,       hparams.ple_conv_kernel);

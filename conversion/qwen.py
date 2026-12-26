@@ -53,6 +53,7 @@ class QwenModel(TextModel):
     "KORMoForCausalLM",
     "AudioFlamingo3ForConditionalGeneration",
     "DotsOCRForCausalLM",
+    "VideoLlama3ForConditionalGeneration",
 )
 @ModelBase.example("Qwen/Qwen2.5-7B-Instruct")
 class Qwen2Model(TextModel):
@@ -81,6 +82,36 @@ class Qwen2Model(TextModel):
         if self.hf_arch == "Qwen2Model":
             name = f"model.{name}"  # map to Qwen2ForCausalLM tensors
         yield from super().modify_tensors(data_torch, name, bid)
+
+
+@ModelBase.register("GotOcr2ForConditionalGeneration", "GOTQwenForCausalLM")
+@ModelBase.example("stepfun-ai/GOT-OCR-2.0-hf", "stepfun-ai/GOT-OCR2_0")
+class GotOcr2Model(Qwen2Model):
+    model_arch = gguf.MODEL_ARCH.QWEN2
+
+    # the checkpoints have no chat template, this is the prompt of their processor
+    _CHAT_TEMPLATE = (
+        "{%- if messages[0]['role'] != 'system' -%}"
+        "{{- '<|im_start|>system\\nYou should follow the instructions carefully and explain your answers in detail.<|im_end|>' -}}"
+        "{%- endif -%}"
+        "{%- for message in messages -%}"
+        "{{- '<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' -}}"
+        "{%- endfor -%}"
+        "{%- if add_generation_prompt -%}{{- '<|im_start|>assistant\\n' -}}{%- endif -%}"
+    )
+
+    def set_vocab(self):
+        if (self.dir_model / "tokenizer.json").is_file():
+            self._set_vocab_gpt2()
+        else:
+            self._set_vocab_qwen()
+        self.gguf_writer.add_chat_template(self._CHAT_TEMPLATE)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        if "vision_tower" in item[0] or "mm_projector_vary" in item[0]:
+            return None
+        return super().filter_tensors(item)
 
 
 @ModelBase.register("Qwen2MoeForCausalLM")
@@ -180,7 +211,13 @@ class Qwen2MoeModel(TextModel):
                 raise ValueError(f"Unprocessed experts: {experts}")
 
 
-@ModelBase.register("Qwen3ForCausalLM", "Qwen3Model", "LlavaOnevision2ForConditionalGeneration")
+@ModelBase.register(
+    "Qwen3ForCausalLM",
+    "Qwen3Model",
+    "LlavaOnevision2ForConditionalGeneration",
+    "MageVLForConditionalGeneration",
+    "LLaVAOneVision1_5_ForConditionalGeneration",
+)
 @ModelBase.example("Qwen/Qwen3-8B")
 class Qwen3Model(Qwen2Model):
     model_arch = gguf.MODEL_ARCH.QWEN3
@@ -1094,6 +1131,8 @@ class DFlashModel(Qwen3Model):
     _ROPE_PERMUTE_SUFFIXES = (
         "self_attn.q_proj.weight",
         "self_attn.k_proj.weight",
+        "self_attn.q_proj.bias",
+        "self_attn.k_proj.bias",
         "self_attn.q_norm.weight",
         "self_attn.k_norm.weight",
     )

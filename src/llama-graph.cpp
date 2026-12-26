@@ -2203,6 +2203,13 @@ llm_graph_qkv llm_graph_context::build_qkv(
 }
 
 
+static ggml_tensor * build_relu_clamp(ggml_context * ctx, ggml_tensor * x, float limit) {
+    if (limit > 0) {
+        x = ggml_scale(ctx, ggml_tanh(ctx, ggml_scale(ctx, x, 1.0f/limit)), limit);
+    }
+    return ggml_relu(ctx, x);
+}
+
 ggml_tensor * llm_graph_context::build_ffn(
          ggml_tensor * cur,
          ggml_tensor * up,
@@ -2316,7 +2323,7 @@ ggml_tensor * llm_graph_context::build_ffn(
             } break;
         case LLM_FFN_RELU_SQR:
             {
-                cur = ggml_relu(ctx0, cur);
+                cur = build_relu_clamp(ctx0, cur, hparams.relu_clamp);
                 cb(cur, "ffn_relu", il);
 
                 cur = ggml_sqr(ctx0, cur);
@@ -2491,7 +2498,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
     // leave probs unbiased as it's later used to get expert weights
     ggml_tensor * selection_probs = probs;
     if (exp_probs_b != nullptr) {
-        selection_probs = ggml_add(ctx0, probs, exp_probs_b);
+        selection_probs = ggml_add(ctx0, hparams.router_bias_on_logits ? logits : probs, exp_probs_b);
         cb(selection_probs, "ffn_moe_probs_biased", il);
     }
 
@@ -2545,7 +2552,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
         selected_experts = ggml_cast(ctx0, ggml_scale(ctx0, f_sel, 1.0f / float(hparams.n_group_experts)), GGML_TYPE_I32);
         probs = ggml_reshape_3d(ctx0, probs, 1, hparams.n_expert, n_tokens);
     } else {
-        probs = ggml_reshape_3d(ctx0, probs, 1, n_expert, n_tokens);
+        probs = ggml_reshape_3d(ctx0, probs, 1, n_expert + hparams.n_expert_zero, n_tokens);
     }
 
     ggml_tensor * weights = ggml_get_rows(ctx0, probs, selected_experts); // [1, n_expert_used, n_tokens]
@@ -2588,6 +2595,34 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
 
     //call early so that topk-moe can be used
     ggml_build_forward_expand(gf, weights);
+
+    // the router outputs from n_expert on pass the input through: add the input once, scaled by the sum of their weights,
+    // and point their slots at an existing expert with weight 0
+    ggml_tensor * passthrough = nullptr;
+    if (hparams.n_expert_zero > 0) {
+        GGML_ASSERT(!weight_before_ffn && hparams.n_expert_groups <= 1);
+
+        ggml_tensor * ids = ggml_cast(ctx0, selected_experts, GGML_TYPE_F32);
+
+        // 1 for an expert, 0 for a pass-through output
+        ggml_tensor * is_expert = ggml_clamp(ctx0, ggml_scale_bias(ctx0, ids, -1.0f, float(n_expert)), 0.0f, 1.0f);
+        is_expert = ggml_reshape_3d(ctx0, is_expert, 1, n_expert_used, n_tokens);
+
+        ggml_tensor * expert_weights = ggml_mul(ctx0, weights, is_expert);
+        ggml_tensor * zero_weights   = ggml_reshape_2d(ctx0, ggml_sub(ctx0, weights, expert_weights), n_expert_used, n_tokens);
+
+        passthrough = ggml_mul(ctx0, cur, ggml_sum_rows(ctx0, zero_weights));
+        cb(passthrough, "ffn_moe_passthrough", il);
+
+        weights = expert_weights;
+        cb(weights, "ffn_moe_weights_expert", il);
+
+        selected_experts = ggml_cast(ctx0, ggml_clamp(ctx0, ids, 0.0f, float(n_expert - 1)), GGML_TYPE_I32);
+        cb(selected_experts, "ffn_moe_topk_expert", il);
+
+        ggml_build_forward_expand(gf, passthrough);
+        ggml_build_forward_expand(gf, weights);
+    }
 
     // benchmark only: the expert GEMMs use random ids, the router above is not changed
     if (cparams.moe_random_routing && n_expert == hparams.n_expert && n_expert_used <= hparams.n_expert_used_max() && n_tokens <= ubatch.n_tokens) {
@@ -2739,7 +2774,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
                     // TODO: add support for gated squared relu
                     GGML_ABORT("fatal error: gated squared relu not implemented");
                 } else {
-                    cur = ggml_relu(ctx0, cur);
+                    cur = build_relu_clamp(ctx0, cur, hparams.relu_clamp);
                     cur = ggml_sqr(ctx0, cur);
                     cb(cur, "ffn_moe_relu_sqr", il);
                 } break;
@@ -2833,6 +2868,10 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
     if (n_expert_used_il == 1) {
         // avoid returning a non-contiguous tensor
         moe_out = ggml_cont(ctx0, moe_out);
+    }
+
+    if (passthrough) {
+        moe_out = ggml_add(ctx0, moe_out, passthrough);
     }
 
     cb(moe_out, "ffn_moe_out", il);
@@ -3554,7 +3593,8 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_tensor * sinks,
         ggml_tensor * v_mla, // TODO: remove
             float     kq_scale,
-            int       il) const {
+            int       il,
+        ggml_tensor * mask) const {
     GGML_ASSERT(v_mla == nullptr);
 
     if (inp->self_k_rot[il]) {
@@ -3599,7 +3639,7 @@ ggml_tensor * llm_graph_context::build_attn(
         v = mctx_cur->get_v(ctx0, il);
     }
 
-    const auto & kq_mask = inp->self_attn_mask.raw;
+    auto * kq_mask = mask ? mask : inp->self_attn_mask.raw;
     const auto & kv_rows = inp->self_attn_mask.rows;
 
     ggml_tensor * cur = build_attn_mha(q, k, v, kq_mask, kv_rows, kq_b, nullptr, sinks, v_mla, 0, kq_scale, il,

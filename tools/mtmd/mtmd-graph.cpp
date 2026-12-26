@@ -313,6 +313,10 @@ ggml_tensor * mtmd_graph::build_vit(
             cb(cur, "layer_out_scaled", il);
         }
 
+        if (opts.callback_layer_end) {
+            opts.callback_layer_end(cur, il);
+        }
+
         inpL = cur;
     }
 
@@ -762,6 +766,7 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
                 builder = std::make_unique<mtmd_graph_inkling>(ctx, img);
             } break;
         case PROJECTOR_TYPE_GEMMA3:
+        case PROJECTOR_TYPE_PALIGEMMA:
         case PROJECTOR_TYPE_IDEFICS3:
         case PROJECTOR_TYPE_COHERE2V:
         case PROJECTOR_TYPE_LFM2:
@@ -799,6 +804,7 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
             } break;
         case PROJECTOR_TYPE_QWEN2VL:
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
             {
                 builder = std::make_unique<mtmd_graph_qwen2vl>(ctx, img);
             } break;
@@ -809,6 +815,18 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
         case PROJECTOR_TYPE_MAGEVL:
             {
                 builder = std::make_unique<mtmd_graph_magevl>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_LLAVA_OV15:
+            {
+                builder = std::make_unique<mtmd_graph_llava_ov15>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+            {
+                builder = std::make_unique<mtmd_graph_videollama3>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_ERNIE45VL:
+            {
+                builder = std::make_unique<mtmd_graph_ernie45vl>(ctx, img);
             } break;
         case PROJECTOR_TYPE_SENSENOVA_U1:
             {
@@ -999,6 +1017,10 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
             {
                 builder = std::make_unique<mtmd_graph_voxcpm2_spkenc>(ctx, img);
             } break;
+        case PROJECTOR_TYPE_REVERB_SPKENC:
+            {
+                builder = std::make_unique<mtmd_graph_reverb_spkenc>(ctx, img);
+            } break;
         case PROJECTOR_TYPE_POCKETTTS_GEN:
             {
                 const auto gen_process = params ? params->gen_process : MTMD_SUBCTX_GEN_PROCESS_GEN_CODE;
@@ -1095,6 +1117,21 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
                 const int   n_steps   = params && params->n_steps > 0 ? params->n_steps : g::n_steps_default;
                 const float cfg_scale = params && params->cfg_scale > 0.0f ? params->cfg_scale : g::cfg_default;
                 builder = std::make_unique<mtmd_graph_voxcpm2_gen>(ctx, img, gen_process, n_rows, audio_row, n_steps, cfg_scale);
+            } break;
+        case PROJECTOR_TYPE_REVERB_GEN:
+            {
+                using g = mtmd_graph_reverb_gen;
+                const auto gen_process = params ? params->gen_process : MTMD_SUBCTX_GEN_PROCESS_LATENT_IN;
+                int n_rows = 1;
+                if (gen_process == MTMD_SUBCTX_GEN_PROCESS_LATENT_OUT && params->feats) {
+                    const size_t n_col = (size_t) ctx->model.reverb.code_head->ne[0];
+                    GGML_ASSERT(!params->feats->empty() && params->feats->size() % n_col == 0);
+                    n_rows = (int) (params->feats->size() / n_col);
+                } else if (params && params->codes) {
+                    GGML_ASSERT(!params->codes->empty() && params->codes->size() % g::n_codebooks == 0);
+                    n_rows = (int) (params->codes->size() / g::n_codebooks);
+                }
+                builder = std::make_unique<mtmd_graph_reverb_gen>(ctx, img, gen_process, n_rows);
             } break;
         case PROJECTOR_TYPE_YUE2_GEN:
             {
@@ -1199,6 +1236,10 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
             {
                 builder = std::make_unique<mtmd_graph_parakeet>(ctx, img);
             } break;
+        case PROJECTOR_TYPE_COHERE_ASR_V2:
+            {
+                builder = std::make_unique<mtmd_graph_cohere_asr_v2>(ctx, img);
+            } break;
         case PROJECTOR_TYPE_NEMOTRON_TRANSCRIBE:
             {
                 builder = std::make_unique<mtmd_graph_nemotron_transcribe>(ctx, img, params ? params->enc_state : nullptr);
@@ -1206,6 +1247,26 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
         case PROJECTOR_TYPE_GRANITE4_VISION:
             {
                 builder = std::make_unique<mtmd_graph_granite4_vision>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_NEMOTRON_PARSE:
+            {
+                builder = std::make_unique<mtmd_graph_nemotron_parse>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_OVIS2_5:
+            {
+                builder = std::make_unique<mtmd_graph_ovis2_5>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_MOLMO2:
+            {
+                builder = std::make_unique<mtmd_graph_molmo2>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_GOT_OCR2:
+            {
+                builder = std::make_unique<mtmd_graph_got_ocr2>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_GRANITE_DOCLING:
+            {
+                builder = std::make_unique<mtmd_graph_granite_docling>(ctx, img);
             } break;
         default:
             GGML_ABORT("missing cgraph builder");

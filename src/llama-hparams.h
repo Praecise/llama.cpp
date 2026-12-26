@@ -144,6 +144,7 @@ struct llama_hparams {
     uint32_t n_expert_shared    = 0;
     uint32_t n_norm_groups      = 0;
     uint32_t n_expert_groups    = 0;
+    uint32_t n_expert_zero      = 0; // router outputs after the experts that pass the input through unchanged
     uint32_t n_group_used       = 0;
     uint32_t n_group_experts    = 0;
 
@@ -155,6 +156,8 @@ struct llama_hparams {
     float    expert_group_scale   = 0.05f;
     float    expert_weights_scale = 0.0f;
     bool     expert_weights_norm  = false;
+    bool     router_bias_on_logits = false;
+    float    relu_clamp = 0.0f;
     float    expert_weights_norm_eps = 0.0f; // > 0: weights / (sum + eps), else the sum is clamped
     bool     expert_router_f32    = false;   // compute the router logits in F32
     uint32_t expert_gating_func   = LLAMA_EXPERT_GATING_FUNC_TYPE_NONE;
@@ -231,6 +234,8 @@ struct llama_hparams {
     uint32_t ssm_d_state = 0;
     uint32_t ssm_dt_rank = 0;
     uint32_t ssm_n_group = 0;
+    uint32_t ssm_householder_count = 0;
+    float    ssm_decay_min = 0.0f;
     float    ssm_norm_eps = 0.0f; // 0 = use f_norm_rms_eps
 
     // for MiniMax-Text-01 linear attention
@@ -368,12 +373,19 @@ struct llama_hparams {
     std::array<float, LLAMA_MAX_LAYERS> xielu_beta;
     std::array<float, LLAMA_MAX_LAYERS> xielu_eps;
 
+    // bottleneck rank of the low-rank gate wrapping the norms (axk2)
+    uint32_t gated_norm_rank = 0;
+
     // DSA (deepseek sparse attention)
     uint32_t indexer_n_head    = 0;
     uint32_t indexer_head_size = 0;
     uint32_t indexer_top_k     = 0;
     uint32_t indexer_kpool     = 0; // k-pool size
     bool     indexer_kpool_select_tail = true;
+
+    // a long context query selects keys only from its indexer_pool_n_blocks best blocks of indexer_pool_block_size consecutive positions
+    uint32_t indexer_pool_block_size = 0;
+    uint32_t indexer_pool_n_blocks   = 0;
     // head-size slots per cached indexer row, the last one holds the pooled key
     uint32_t indexer_kpool_row = 3;
     // pools are consecutive cells in sequence order, not runs of consecutive positions
@@ -418,6 +430,9 @@ struct llama_hparams {
     uint32_t ple_eos_token_id    = 0;
     // the id the PLE hash stands in at image positions; 0 makes the loader fall back to EOS
     uint32_t ple_image_token_id  = 0;
+
+    // experts that only see image and video tokens
+    uint32_t n_ff_exp_vision = 0;
     // the id the KV cells record at embedding (image) positions for the n-gram history; LLAMA_TOKEN_NULL = none
     llama_token ple_embd_token   = LLAMA_TOKEN_NULL;
     // hash constant sets, stored back to back: 1 shared by all PLE layers (qwen4exp), or 1 per PLE layer in layer order (deepseek41)

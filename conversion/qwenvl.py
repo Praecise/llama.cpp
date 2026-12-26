@@ -121,6 +121,60 @@ class Qwen2VLVisionModel(MmprojModel):
             yield from super().modify_tensors(data_torch, name, bid)
 
 
+@ModelBase.register("HyperCLOVAXVisionV2ForConditionalGeneration")
+@ModelBase.example("naver-hyperclovax/HyperCLOVAX-SEED-Think-32B")
+class HyperCLOVAXVisionModel(Qwen2VLVisionModel):
+    """The Qwen2.5-VL vision model with a linear layer after its merger"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._projection: dict[str, Tensor] = {}
+
+    def set_gguf_parameters(self):
+        MmprojModel.set_gguf_parameters(self)
+        assert self.hparams_vision is not None
+        layers = self.hparams_vision["fullatt_block_indexes"]
+        pattern = layers[0] + 1
+        if any(b - a != pattern for a, b in zip(layers, layers[1:])):
+            raise ValueError(f"unsupported fullatt_block_indexes {layers}")
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.HCXVL)
+        self.gguf_writer.add_vision_use_silu(True)
+        self.gguf_writer.add_vision_n_wa_pattern(pattern)
+        self.gguf_writer.add_vision_attention_layernorm_eps(1e-6)
+        self.gguf_writer.add_vision_min_pixels(int(self.preprocessor_config["min_pixels"]))
+        self.gguf_writer.add_vision_max_pixels(int(self.preprocessor_config["max_pixels"]))
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        name = name.removeprefix("model.")
+        if name.startswith("vision_model."):
+            name = name.replace("vision_model.", "visual.", 1)
+        elif name.startswith("vision_projector."):
+            name = "visual." + name
+        else:
+            return None
+        return super().filter_tensors((name, gen))
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        # two linear layers without an activation between them are stored as one
+        if name.startswith(("visual.merger.mlp.2.", "visual.vision_projector.")):
+            self._projection[name.removeprefix("visual.")] = data_torch.float()
+            if len(self._projection) == 4:
+                w1, b1 = (self._projection[f"merger.mlp.2.{s}"] for s in ("weight", "bias"))
+                w2, b2 = (self._projection[f"vision_projector.{s}"] for s in ("weight", "bias"))
+                self._projection = {}
+                yield from super().modify_tensors(w2 @ w1, "visual.merger.mlp.2.weight", None)
+                yield from super().modify_tensors(w2 @ b1 + b2, "visual.merger.mlp.2.bias", None)
+            return
+        yield from super().modify_tensors(data_torch, name, bid)
+
+    def prepare_tensors(self):
+        super().prepare_tensors()
+        if self._projection:
+            raise ValueError(f"Unprocessed projector tensors: {list(self._projection)}")
+
+
 class Qwen25AudioModel(MmprojModel):
     has_audio_encoder = True
 

@@ -136,6 +136,80 @@ class DeepseekOCR2VisionModel(DeepseekOCRVisionModel):
         return vision_config
 
 
+@ModelBase.register("GotOcr2ForConditionalGeneration", "GOTQwenForCausalLM")
+@ModelBase.example("stepfun-ai/GOT-OCR-2.0-hf", "stepfun-ai/GOT-OCR2_0")
+class GotOcr2VisionModel(MmprojModel):
+    # transformers format -> the names of the original SAM modules
+    _RENAMES = (
+        ("model.vision_tower_high.", "model.sam_model."),
+        ("model.mm_projector_vary.", "model.projector.layers."),
+        ("multi_modal_projector.conv_upsampler1.", "model.sam_model.net_2."),
+        ("multi_modal_projector.conv_upsampler2.", "model.sam_model.net_3."),
+        ("multi_modal_projector.multimodal_projector.", "model.projector.layers."),
+        ("vision_tower.patch_embed.projection.", "model.sam_model.patch_embed.proj."),
+        ("vision_tower.neck.conv1.", "model.sam_model.neck.0."),
+        ("vision_tower.neck.layer_norm1.", "model.sam_model.neck.1."),
+        ("vision_tower.neck.conv2.", "model.sam_model.neck.2."),
+        ("vision_tower.neck.layer_norm2.", "model.sam_model.neck.3."),
+        ("vision_tower.layers.", "model.sam_model.blocks."),
+        ("vision_tower.", "model.sam_model."),
+    )
+
+    def get_vision_config(self) -> dict[str, Any]:
+        # the original format has no vision config, its encoder is always SAM ViT-B
+        return self.global_config.get("vision_config") or {
+            "hidden_size": 768,
+            "num_hidden_layers": 12,
+            "num_attention_heads": 12,
+            "intermediate_size": 3072,
+            "image_size": 1024,
+            "patch_size": 16,
+            "window_size": 14,
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        assert self.hparams_vision is not None
+        self.hparams_vision.setdefault("intermediate_size", self.hparams_vision.get("mlp_dim", 3072))
+        # the original format has no preprocessor config
+        self.preprocessor_config.setdefault("image_mean", [0.48145466, 0.4578275, 0.40821073])
+        self.preprocessor_config.setdefault("image_std", [0.26862954, 0.26130258, 0.27577711])
+
+    def set_gguf_parameters(self):
+        super().set_gguf_parameters()
+        assert self.hparams_vision is not None
+        hparams = self.hparams_vision
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.GOT_OCR2)
+        self.gguf_writer.add_vision_attention_layernorm_eps(hparams.get("layer_norm_eps", 1e-6))
+        self.gguf_writer.add_vision_use_gelu(True)
+        self.gguf_writer.add_vision_window_size(hparams["window_size"])
+        self.gguf_writer.add_vision_sam_layers_count(hparams["num_hidden_layers"])
+        self.gguf_writer.add_vision_sam_embedding_length(hparams["hidden_size"])
+        self.gguf_writer.add_vision_sam_head_count(hparams["num_attention_heads"])
+
+    def tensor_force_quant(self, name, new_name, bid, n_dims):
+        if any(s in name for s in ("pos_embed", ".rel_pos_h", ".rel_pos_w", ".neck.", ".net_", ".patch_embed.")):
+            return gguf.GGMLQuantizationType.F32
+        return super().tensor_force_quant(name, new_name, bid, n_dims)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        # some checkpoints of the transformers format have a "model." prefix
+        if name.startswith(("model.vision_tower.", "model.multi_modal_projector.")):
+            name = name.removeprefix("model.")
+        for old, new in cls._RENAMES:
+            if name.startswith(old):
+                name = new + name[len(old):]
+                break
+        else:
+            return None
+        name = name.replace(".layer_norm1.", ".norm1.").replace(".layer_norm2.", ".norm2.")
+        if name.endswith(("pos_embed", "rel_pos_h", "rel_pos_w")):
+            name += ".weight"
+        return super().filter_tensors((name, gen))
+
+
 @ModelBase.register("DeepseekForCausalLM")
 @ModelBase.example("deepseek-ai/deepseek-moe-16b-chat")
 class DeepseekModel(TextModel):
@@ -408,6 +482,16 @@ class DeepseekV2Model(TextModel):
             if match and int(match.group(1)) >= block_count:
                 return
 
+        # already stacked experts, gate and up fused over the output dim, gate first
+        if name.endswith(".mlp.experts.gate_up_proj"):
+            gate, up = data_torch.chunk(2, dim=1)
+            yield from super().modify_tensors(gate, name.replace("gate_up_proj", "gate_proj.weight"), bid)
+            yield from super().modify_tensors(up, name.replace("gate_up_proj", "up_proj.weight"), bid)
+            return
+        if name.endswith(".mlp.experts.down_proj"):
+            yield from super().modify_tensors(data_torch, name + ".weight", bid)
+            return
+
         # process the experts separately
         if self.merge_expert and name.find("mlp.experts") != -1:
             n_experts = self.hparams["n_routed_experts"]
@@ -466,6 +550,13 @@ class DeepseekV2Model(TextModel):
             experts = [k for d in self._experts for k in d.keys()]
             if len(experts) > 0:
                 raise ValueError(f"Unprocessed experts: {experts}")
+
+
+@ModelBase.register("AXK1ForCausalLM")
+@ModelBase.example("skt/A.X-K1")
+class AXK1Model(DeepseekV2Model):
+    """DeepSeek-V3 with a norm on the MoE output"""
+    model_arch = gguf.MODEL_ARCH.DEEPSEEK2
 
 
 @ModelBase.register("DeepseekV32ForCausalLM")
