@@ -174,6 +174,7 @@ models = [
     {"name": "axk2",             "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/skt/A.X-K2", },
     {"name": "hyperclovax",      "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B", },
     {"name": "hyperclovax2",     "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B", },
+    {"name": "nanochat",         "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/nanochat-students/nanochat-d20", },
     {"name": "bilge",            "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/BILGEM-AI/Bilge-9B-base", },
 ]
 

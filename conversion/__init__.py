@@ -98,6 +98,7 @@ TEXT_MODEL_MAP: dict[str, str] = {
     "DiffusionGemmaForBlockDiffusion": "diffusion_gemma",
     "DomynEdgeForCausalLM": "domynedge",
     "Dory2ForCausalLM": "dory2",
+    "NanoChatForCausalLM": "nanochat",
     "Dots1ForCausalLM": "dots1",
     "Dots3NoteForCausalLM": "dots3",
     "Dots3NoteForConditionalGeneration": "dots3",

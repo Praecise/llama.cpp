@@ -83,6 +83,7 @@ enum llama_vocab_pre_type {
     LLAMA_VOCAB_PRE_TYPE_LONGCAT           = 71,
     LLAMA_VOCAB_PRE_TYPE_HYPERCLOVAX2      = 72,
     LLAMA_VOCAB_PRE_TYPE_BILGE             = 73,
+    LLAMA_VOCAB_PRE_TYPE_NANOCHAT          = 74,
 };
 
 // HF Metaspace pre-tokenizer prepend_scheme

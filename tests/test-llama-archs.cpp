@@ -1055,6 +1055,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         ms.add_kv(LLM_KV_SSM_TIME_STEP_RANK, uint32_t(4));
         ms.add_kv(LLM_KV_SSM_GROUP_COUNT,    uint32_t(4));
     }
+    if (arch == LLM_ARCH_NANOCHAT) {
+        ms.add_kv(LLM_KV_FINAL_LOGIT_SOFTCAPPING, 15.0f);
+    }
     if (arch == LLM_ARCH_DORY2) {
         ms.add_kv(LLM_KV_INPUT_LAYER_COUNT, uint32_t(1));
         ms.add_kv(LLM_KV_RECURRENT_LAYER_COUNT, uint32_t(3));
