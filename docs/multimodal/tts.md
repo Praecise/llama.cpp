@@ -603,3 +603,28 @@ python convert_hf_to_gguf.py Reverb-TTS --outfile Reverb-TTS.gguf
 python convert_hf_to_gguf.py Reverb-TTS --mmproj --outfile mmproj-Reverb-TTS.gguf
 ```
 
+## Ming TTS
+
+[Ming-3.0-tts-0.5B](https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B) makes 44.1 kHz speech. A Qwen2 backbone predicts one audio latent per step, which a flow matching head refines and a causal decoder turns into a waveform.
+
+- `--tts-lang` can be `zh`, `en`, `de`, `es`, `fr`, `ko`, `ja` (default: the one the script of the text shows, for `zh`, `ko` and `ja`)
+- `--tts-voice` can be `US_Emma` (default), `US_James`, `UK_George`, `UK_Charlotte`
+- `--tts-speaker-file` is not supported yet
+- `--temp` scales the noise the solver adds at each step (default: 0)
+- Long text is spoken in fragments, cut at the end of sentences; Japanese is spoken one sentence at a time
+
+```sh
+./llama-tts \
+    -m ming-tts.gguf \
+    -mm mmproj-ming-tts.gguf \
+    -p "Hello, this is a test." \
+    --tts-voice UK_George \
+    --output out.wav
+```
+
+To convert the weights:
+
+```sh
+python convert_hf_to_gguf.py path/to/Ming-3.0-tts-0.5B --outfile ming-tts.gguf
+python convert_hf_to_gguf.py path/to/Ming-3.0-tts-0.5B --mmproj --outfile mmproj-ming-tts.gguf
+```

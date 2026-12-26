@@ -1226,6 +1226,13 @@ struct mtmd_model_loader {
                     {
                         hparams.audio_sample_rate = 24000;
                     } break;
+                case PROJECTOR_TYPE_MING_TTS_GEN:
+                    {
+                        hparams.audio_sample_rate = 44100;
+                        hparams.audio_hop_len     = mtmd_graph_ming_tts_gen::hop;
+                        // the flow graph unrolls up to n_steps_max passes of the flow head
+                        model.max_nodes = 32768;
+                    } break;
                 case PROJECTOR_TYPE_VOXCPM2_GEN:
                     {
                         hparams.audio_sample_rate = 48000;
@@ -3453,6 +3460,80 @@ struct mtmd_model_loader {
                         throw std::runtime_error(mtmd_format("%s: yue2: unexpected VAE decoder layout\n", __func__));
                     }
                 } break;
+            case PROJECTOR_TYPE_MING_TTS_GEN:
+                {
+                    // generic a.gen.code.blk.* tensors are the blocks of the flow head
+                    using g = mtmd_graph_ming_tts_gen;
+                    auto & m = model.ming_tts;
+                    auto load_layers = [&](const char * p, std::vector<mtmd_layer> & layers, bool dec) {
+                        for (int il = 0; gguf_find_tensor(ctx_gguf.get(), mtmd_format(TN_LN_1, p, il, "weight").c_str()) >= 0; il++) {
+                            mtmd_layer layer;
+                            layer.ln_1_w    = get_tensor(mtmd_format(TN_LN_1,        p, il, "weight"));
+                            layer.q_w       = get_tensor(mtmd_format(TN_ATTN_Q,      p, il, "weight"));
+                            layer.q_b       = get_tensor(mtmd_format(TN_ATTN_Q,      p, il, "bias"));
+                            layer.k_w       = get_tensor(mtmd_format(TN_ATTN_K,      p, il, "weight"));
+                            layer.k_b       = get_tensor(mtmd_format(TN_ATTN_K,      p, il, "bias"));
+                            layer.v_w       = get_tensor(mtmd_format(TN_ATTN_V,      p, il, "weight"));
+                            layer.v_b       = get_tensor(mtmd_format(TN_ATTN_V,      p, il, "bias"));
+                            layer.o_w       = get_tensor(mtmd_format(TN_ATTN_OUTPUT, p, il, "weight"));
+                            layer.o_b       = get_tensor(mtmd_format(TN_ATTN_OUTPUT, p, il, "bias"), !dec);
+                            layer.ln_2_w    = get_tensor(mtmd_format(TN_LN_2,        p, il, "weight"));
+                            layer.ff_gate_w = get_tensor(mtmd_format(TN_FFN_GATE,    p, il, "weight"), dec);
+                            layer.ff_up_w   = get_tensor(mtmd_format(TN_FFN_UP,      p, il, "weight"));
+                            layer.ff_up_b   = get_tensor(mtmd_format(TN_FFN_UP,      p, il, "bias"), !dec);
+                            layer.ff_down_w = get_tensor(mtmd_format(TN_FFN_DOWN,    p, il, "weight"));
+                            layer.ff_down_b = get_tensor(mtmd_format(TN_FFN_DOWN,    p, il, "bias"), !dec);
+                            layers.push_back(layer);
+                        }
+                    };
+                    load_layers("a.gen.agg", m.agg_layers, false);
+                    load_layers("a.gen.dec", m.dec_layers, true);
+
+                    m.time0_w    = get_tensor("a.gen.dit.time_mlp.0.weight");
+                    m.time0_b    = get_tensor("a.gen.dit.time_mlp.0.bias");
+                    m.time1_w    = get_tensor("a.gen.dit.time_mlp.1.weight");
+                    m.time1_b    = get_tensor("a.gen.dit.time_mlp.1.bias");
+                    m.cond_w     = get_tensor("a.gen.dit.cond_proj.weight");
+                    m.cond_b     = get_tensor("a.gen.dit.cond_proj.bias");
+                    m.dit_in_w   = get_tensor("a.gen.dit.in_proj.weight");
+                    m.dit_in_b   = get_tensor("a.gen.dit.in_proj.bias");
+                    m.dit_norm_w = get_tensor("a.gen.dit.post_ln.weight");
+                    m.dit_out_w  = get_tensor("a.gen.dit.out_proj.weight");
+                    m.dit_out_b  = get_tensor("a.gen.dit.out_proj.bias");
+                    m.stop_w     = get_tensor("a.gen.stop_head.weight");
+                    m.stop_b     = get_tensor("a.gen.stop_head.bias");
+
+                    m.agg_cls    = get_tensor("a.gen.agg.cls.weight");
+                    m.agg_in_w   = get_tensor("a.gen.agg.in_proj.weight");
+                    m.agg_in_b   = get_tensor("a.gen.agg.in_proj.bias");
+                    m.agg_norm_w = get_tensor("a.gen.agg.post_ln.weight");
+                    m.agg_out_w  = get_tensor("a.gen.agg.out_proj.weight");
+                    m.agg_out_b  = get_tensor("a.gen.agg.out_proj.bias");
+
+                    m.dec_in_w   = get_tensor("a.gen.dec.in_proj.weight");
+                    m.dec_in_b   = get_tensor("a.gen.dec.in_proj.bias");
+                    m.dec_norm_w = get_tensor("a.gen.dec.post_ln.weight");
+                    m.dec_out_w  = get_tensor("a.gen.dec.out_proj.weight");
+                    m.dec_out_b  = get_tensor("a.gen.dec.out_proj.bias");
+
+                    // captions of the voices as token ids, read by the audio pipeline
+                    for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta.get()); t; t = ggml_get_next_tensor(ctx_meta.get(), t)) {
+                        const std::string name = t->name;
+                        if (name.rfind("voice.", 0) == 0) {
+                            model.cbx_tensors[name] = get_tensor(name);
+                            model.gen_voices[name.substr(6)] = {};
+                        }
+                    }
+
+                    // the graphs hard-code these shapes
+                    if (model.layers.empty() || m.agg_layers.empty() || m.dec_layers.empty() ||
+                            hparams.n_embd != g::head_dim * hparams.n_head || m.time0_w->ne[0] != g::n_time ||
+                            m.dit_in_w->ne[0] != g::n_latent || m.dit_out_w->ne[1] != g::n_latent || m.agg_in_w->ne[0] != g::n_latent ||
+                            m.dec_in_w->ne[0] != g::n_latent || m.agg_out_w->ne[1] != m.cond_w->ne[0] || m.stop_w->ne[1] != 2 ||
+                            m.dec_out_w->ne[1] != 4 * g::hop + 2 || m.dec_layers[0].q_w->ne[1] % g::head_dim != 0) {
+                        throw std::runtime_error(mtmd_format("%s: ming_tts: unexpected tensor shapes\n", __func__));
+                    }
+                } break;
             case PROJECTOR_TYPE_VOXCPM2_GEN:
                 {
                     // generic a.gen.code.blk.* tensors are the LocDiT layers, LocEnc has the same hparams
@@ -5654,6 +5735,7 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
         case PROJECTOR_TYPE_YUE2_GEN:
         case PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN:
         case PROJECTOR_TYPE_FISH_S2_GEN:
+        case PROJECTOR_TYPE_MING_TTS_GEN:
         case PROJECTOR_TYPE_VOXCPM2_GEN:
         case PROJECTOR_TYPE_REVERB_GEN:
             {
@@ -5894,6 +5976,8 @@ int mtmd_model::n_mmproj_embd() const {
             return gen_code_out_embd_w->ne[0];
         case PROJECTOR_TYPE_YUE2_GEN:
             return yue2.inp_w->ne[1];
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            return ming_tts.agg_out_w->ne[1];
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             return voxcpm2.enc_to_lm_w->ne[1];
         case PROJECTOR_TYPE_VOXCPM2_SPKENC:

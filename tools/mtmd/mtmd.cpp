@@ -3036,6 +3036,10 @@ mtmd_gen_audio_info mtmd_gen_audio_get_info(const mtmd_context * ctx) {
             info.type = MTMD_GEN_AUDIO_TYPE_REVERB;
             info.sample_rate = 24000;
             break;
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            info.type = MTMD_GEN_AUDIO_TYPE_MING_TTS;
+            info.sample_rate = 44100;
+            break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             info.type = MTMD_GEN_AUDIO_TYPE_VOXCPM2;
             info.sample_rate = 48000;
@@ -3528,6 +3532,12 @@ mtmd_gen_inp mtmd_gen_inp_default(const mtmd_context * ctx) {
             inp.top_k = 250;
             inp.top_p = 1.0f;
             inp.temp  = 0.8f;
+            break;
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            // MingTTS.synthesize(): no noise beside the start of the flow
+            inp.temp      = 0.0f;
+            inp.n_steps   = mtmd_graph_ming_tts_gen::n_steps_default;
+            inp.cfg_scale = mtmd_graph_ming_tts_gen::cfg_default;
             break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             // UnifiedCFM.forward(): unit gaussian noise, see VoxCPM2Model._inference() for the steps and the guidance
@@ -4337,6 +4347,64 @@ static int32_t mtmd_gen_code_voxcpm2(mtmd_context * ctx, mtmd_gen_state * state,
     return 0;
 }
 
+// ming_tts GEN_CODE: the hidden state of one backbone row and the previous latent (none for the first row) make the next latent
+// see BailingMMNativeForConditionalGeneration.sample() of the reference
+static int32_t mtmd_gen_code_ming_tts(mtmd_context * ctx, mtmd_gen_state * state, const mtmd_gen_inp * inp, mtmd_gen_out * out) {
+    using g = mtmd_graph_ming_tts_gen;
+    mtmd_subcontext * sctx = ctx->ctx_gen_a.get();
+    const int n_text  = sctx->model.n_mmproj_embd();
+    const int n_steps = inp->n_steps > 0 ? inp->n_steps : g::n_steps_default;
+    if (!inp->embd || (inp->feats && inp->n_feats != (size_t) g::n_latent)) {
+        LOG_ERR("%s: ming_tts needs a hidden state, and a whole latent\n", __func__);
+        return 1;
+    }
+    if (n_steps < 2 || n_steps > g::n_steps_max) {
+        LOG_ERR("%s: flow steps must be in [2, %d]\n", __func__, g::n_steps_max);
+        return 1;
+    }
+
+    mtmd_image_f32 img;
+    img.set_size({n_text, 1}, false, true);
+    img.cpy_buf(std::vector<float>(inp->embd, inp->embd + n_text));
+    mtmd_image_f32_batch batch;
+    batch.is_audio = true;
+    batch.entries.push_back(std::move(img));
+
+    std::vector<float> prev(g::n_latent, 0.0f);
+    if (inp->feats) {
+        prev.assign(inp->feats, inp->feats + inp->n_feats);
+    }
+    std::vector<float> embd(n_text);
+    std::vector<float> latent;
+    bool is_eos = false;
+
+    mtmd_subctx_encode_params params;
+    params.imgs        = &batch;
+    params.n_threads   = ctx->n_threads;
+    params.gen_process = MTMD_SUBCTX_GEN_PROCESS_GEN_CODE;
+    params.feats       = &prev;
+    params.temp        = inp->temp;
+    params.n_steps     = n_steps;
+    params.cfg_scale   = inp->cfg_scale > 0.0f ? inp->cfg_scale : g::cfg_default;
+    params.out_embd    = &embd;
+    params.out_feats   = &latent;
+    params.out_is_eos  = &is_eos;
+    params.gen_state   = state->gen_state;
+    if (!sctx->encode(&params)) {
+        LOG_ERR("%s: encode failed (flow)\n", __func__);
+        return 1;
+    }
+    state->out_codes.clear();
+    state->out_embd  = std::move(embd);
+    state->out_feats = std::move(latent);
+
+    out->embd    = state->out_embd.data();
+    out->feats   = state->out_feats.data();
+    out->n_feats = state->out_feats.size();
+    out->is_eos  = is_eos;
+    return 0;
+}
+
 // minimax_music3: one pass of an mtmd graph on rows of floats
 static bool music3_encode(mtmd_context * ctx, mtmd_gen_state * state, mtmd_subctx_encode_params & params, const std::vector<float> & in) {
     mtmd_image_f32 dummy;
@@ -4526,6 +4594,16 @@ static int32_t mtmd_gen_audio_process_impl(mtmd_context * ctx, mtmd_gen_state * 
     if (sctx->model.proj_type == PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN) {
         return inp->type == MTMD_GEN_PROCESS_TYPE_GEN_CODE ? mtmd_gen_code_music3(ctx, state, inp, out)
                                                            : mtmd_gen_wav_music3(ctx, state, inp, out);
+    }
+
+    if (sctx->model.proj_type == PROJECTOR_TYPE_MING_TTS_GEN) {
+        if (inp->type == MTMD_GEN_PROCESS_TYPE_GEN_CODE) {
+            return mtmd_gen_code_ming_tts(ctx, state, inp, out);
+        }
+        if (!inp->feats || inp->n_feats == 0 || inp->n_feats % mtmd_graph_ming_tts_gen::n_latent != 0 || inp->codes) {
+            LOG_ERR("%s: ming_tts gen_wav needs whole latents\n", __func__);
+            return 1;
+        }
     }
 
     if (sctx->model.proj_type == PROJECTOR_TYPE_VOXCPM2_GEN) {

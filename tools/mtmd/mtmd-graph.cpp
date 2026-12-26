@@ -1100,6 +1100,16 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
                                      ? (int) (params->codes->size() / n_cb) : 1;
                 builder = std::make_unique<mtmd_graph_zonos3_gen>(ctx, img, gen_process, all_known, n_frames);
             } break;
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            {
+                using g = mtmd_graph_ming_tts_gen;
+                // the default (warmup) graph is one latent of the flow
+                const auto  gen_process = params ? params->gen_process : MTMD_SUBCTX_GEN_PROCESS_GEN_CODE;
+                const int   n_frames    = params && params->feats ? (int) (params->feats->size() / g::n_latent) : 1;
+                const int   n_steps     = params && params->n_steps > 0 ? params->n_steps : g::n_steps_default;
+                const float cfg_scale   = params && params->cfg_scale > 0.0f ? params->cfg_scale : g::cfg_default;
+                builder = std::make_unique<mtmd_graph_ming_tts_gen>(ctx, img, gen_process, n_frames, n_steps, cfg_scale);
+            } break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             {
                 using g = mtmd_graph_voxcpm2_gen;

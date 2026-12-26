@@ -1163,6 +1163,41 @@ struct mtmd_reverb {
     std::vector<vq> rvq;
 };
 
+// ming_tts: flow head, aggregator and audio decoder, the DiT blocks of the flow head are model.layers
+struct mtmd_ming_tts {
+    // flow head: [time + condition, previous latent, noisy latent] -> velocity
+    ggml_tensor * time0_w    = nullptr;
+    ggml_tensor * time0_b    = nullptr;
+    ggml_tensor * time1_w    = nullptr;
+    ggml_tensor * time1_b    = nullptr;
+    ggml_tensor * cond_w     = nullptr;
+    ggml_tensor * cond_b     = nullptr;
+    ggml_tensor * dit_in_w   = nullptr;
+    ggml_tensor * dit_in_b   = nullptr;
+    ggml_tensor * dit_norm_w = nullptr;
+    ggml_tensor * dit_out_w  = nullptr;
+    ggml_tensor * dit_out_b  = nullptr;
+    ggml_tensor * stop_w     = nullptr;
+    ggml_tensor * stop_b     = nullptr;
+
+    // aggregator: [cls, latent] -> output of the cls token -> backbone input row
+    std::vector<mtmd_layer> agg_layers;
+    ggml_tensor * agg_cls    = nullptr;
+    ggml_tensor * agg_in_w   = nullptr;
+    ggml_tensor * agg_in_b   = nullptr;
+    ggml_tensor * agg_norm_w = nullptr;
+    ggml_tensor * agg_out_w  = nullptr;
+    ggml_tensor * agg_out_b  = nullptr;
+
+    // audio decoder: causal Qwen2 layers and an ISTFT head
+    std::vector<mtmd_layer> dec_layers;
+    ggml_tensor * dec_in_w   = nullptr;
+    ggml_tensor * dec_in_b   = nullptr;
+    ggml_tensor * dec_norm_w = nullptr;
+    ggml_tensor * dec_out_w  = nullptr;
+    ggml_tensor * dec_out_b  = nullptr;
+};
+
 // voxcpm2: LocEnc, LocDiT projections, FSQ, residual LM fusion, stop head and the causal AudioVAE
 // the LocDiT layers are model.layers, the residual LM layers are loaded by libllama, see mtmd_voxcpm2_res_load()
 struct mtmd_voxcpm2 {
@@ -1551,6 +1586,7 @@ struct mtmd_model {
     std::vector<mtmd_drama3_layer> drama3_layers;
     mtmd_zonos3_wav zonos3;
     mtmd_yue2 yue2;
+    mtmd_ming_tts ming_tts;
     mtmd_voxcpm2 voxcpm2;
     mtmd_music3 music3;
     mtmd_reverb reverb;

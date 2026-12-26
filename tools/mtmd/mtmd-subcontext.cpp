@@ -1644,6 +1644,53 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                     set_input_i32("inp_codes", ids);
                 }
             } break;
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            {
+                using g = mtmd_graph_ming_tts_gen;
+                auto set_positions = [&](const char * name) {
+                    std::vector<int32_t> pos(ggml_nelements(get_inp_tensor(name)));
+                    for (size_t i = 0; i < pos.size(); i++) {
+                        pos[i] = (int32_t) i;
+                    }
+                    set_input_i32(name, pos);
+                };
+                if (params->gen_process == MTMD_SUBCTX_GEN_PROCESS_GEN_CODE) {
+                    // feats: the previous latent
+                    set_input_f32("inp_cond", *params->feats);
+                    // the flow starts from unit gaussian noise, the temperature scales the noise added in each step
+                    std::normal_distribution<float> dist(0.0f, 1.0f);
+                    std::vector<float> noise(g::n_latent);
+                    for (auto & v : noise) {
+                        v = dist(params->gen_state->rng);
+                    }
+                    set_input_f32("inp_noise", noise);
+                    const int n_steps = (int) get_inp_tensor("inp_temb")->ne[1];
+                    std::vector<float> sde((size_t) g::n_latent * n_steps, 0.0f);
+                    if (params->temp > 0.0f) {
+                        const std::vector<float> t = g::t_span(n_steps);
+                        for (size_t i = 0; i < sde.size(); i++) {
+                            const size_t s = i / g::n_latent;
+                            sde[i] = g::sde_sigma * std::sqrt(params->temp * (t[s + 1] - t[s])) * dist(params->gen_state->rng);
+                        }
+                    }
+                    set_input_f32("inp_sde", sde);
+                    set_input_f32("inp_temb", g::time_embd(n_steps, g::n_time));
+                    set_positions("inp_pos_dit");
+                    set_positions("inp_pos_enc");
+                } else {
+                    set_input_f32("inp_feats", *params->feats);
+                    set_positions("inp_pos_dec");
+                    // causal, over the window before each frame
+                    const int n = (int) ggml_nelements(get_inp_tensor("inp_pos_dec"));
+                    std::vector<float> mask((size_t) n * n, -INFINITY);
+                    for (int i = 0; i < n; i++) {
+                        for (int j = std::max(0, i - g::dec_window); j <= i; j++) {
+                            mask[(size_t) i * n + j] = 0.0f;
+                        }
+                    }
+                    set_input_attn_mask(mask);
+                }
+            } break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             {
                 auto set_positions = [&](const char * name) {
@@ -3055,12 +3102,16 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             std::vector<float> spectrum = std::move(out_audio);
             mtmd_graph_soprano::decode_spectrum(model, spectrum, out_audio);
         }
+        if (model.proj_type == PROJECTOR_TYPE_MING_TTS_GEN) {
+            std::vector<float> spectrum = std::move(out_audio);
+            mtmd_graph_ming_tts_gen::decode_spectrum(model, spectrum, out_audio);
+        }
 
         // drop the tail audio that comes from the code-0 rear padding; drama3, fish_s2, yue2, minimax_music3 and the qwen3 decoders,
         // whose graph is sized to the frames of the call, have no padding
         if (model.proj_type != PROJECTOR_TYPE_DRAMA3_GEN && model.proj_type != PROJECTOR_TYPE_FISH_S2_GEN && model.proj_type != PROJECTOR_TYPE_YUE2_GEN &&
                 model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN && model.proj_type != PROJECTOR_TYPE_REVERB_GEN &&
-                model.proj_type != PROJECTOR_TYPE_QWEN3TTS_GEN &&
+                model.proj_type != PROJECTOR_TYPE_QWEN3TTS_GEN && model.proj_type != PROJECTOR_TYPE_MING_TTS_GEN &&
                 model.proj_type != PROJECTOR_TYPE_QWEN3OMNI_GEN) {
             const int64_t n_codes    = params->codes ? model.gen_code_head_w->ne[2] + 1 : 0;
             const int64_t n_frames_w = hparams.wav_tfm_swa;

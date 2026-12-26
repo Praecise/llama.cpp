@@ -892,6 +892,50 @@ struct mtmd_graph_music3_gen : mtmd_graph_snake_vae {
 };
 
 //
+// Ming TTS generation:
+// GEN_CODE = flow matching with classifier-free guidance -> next latent and stop score, then the aggregator -> next backbone input row
+// GEN_WAV  = causal audio decoder over the latents of a fragment -> STFT coefficients, the ISTFT runs on the host
+//
+struct mtmd_graph_ming_tts_gen : mtmd_graph {
+    mtmd_graph_ming_tts_gen(mtmd_subcontext * ctx, const mtmd_image_f32 & img, mtmd_subctx_gen_process gen_process,
+                            int n_frames, int n_steps, float cfg_scale)
+        : mtmd_graph(ctx, img), gen_process(gen_process), n_frames(n_frames), n_steps(n_steps), cfg_scale(cfg_scale) {}
+    ggml_cgraph * build() override;
+
+    static constexpr int   n_latent        = 64;
+    static constexpr int   n_time          = 256;   // freq_embed_dim
+    static constexpr int   n_dit_tok       = 3;     // time + condition, previous latent, noisy latent
+    static constexpr int   head_dim        = 64;    // of every transformer in the mmproj
+    static constexpr float dit_rope_theta  = 10000.0f;
+    static constexpr float dec_rope_theta  = 1000000.0f;
+    static constexpr int   n_up            = 4;     // STFT frames per latent
+    static constexpr int   dec_window      = 64;    // sliding_window: frames before the current one
+    static constexpr int   hop             = 882;
+    static constexpr int   n_steps_default = 10;
+    static constexpr int   n_steps_max     = 32;
+    static constexpr float cfg_default     = 2.0f;
+    static constexpr float sde_sigma       = 0.25f; // of the noise added in each step, times sqrt(temperature)
+
+    // t of the Euler steps, n_steps + 1 values from 0 to 1
+    static std::vector<float> t_span(int n_steps);
+    // sinusoidal embedding of the steps, [n_dim, n_steps]
+    static std::vector<float> time_embd(int n_steps, int n_dim);
+    static void decode_spectrum(const mtmd_model & model, const std::vector<float> & spectrum, std::vector<float> & pcm);
+
+    mtmd_subctx_gen_process gen_process;
+    int   n_frames; // latents to decode
+    int   n_steps;
+    float cfg_scale;
+
+    // pre-norm layers, x: [n_embd, n_tok, n_seq]
+    ggml_tensor * tfm(ggml_tensor * x, const std::vector<mtmd_layer> & layers, ggml_tensor * norm_w, ggml_tensor * pos,
+                      ggml_tensor * mask, int n_head, int n_head_kv, int rope_type, float rope_theta) const;
+    ggml_tensor * inp_pos(const char * name, int n) const;
+    void build_flow();
+    void build_dec();
+};
+
+//
 // VoxCPM2 generation, the residual LM runs on a llama_context of the gen state, see mtmd_gen_code_voxcpm2():
 // RES_INP   = backbone row -> FSQ'd hidden state, residual LM input row, stop score
 // GEN_CODE  = LocDiT flow matching with CFG-Zero* -> next patch, then LocEnc -> next backbone input row

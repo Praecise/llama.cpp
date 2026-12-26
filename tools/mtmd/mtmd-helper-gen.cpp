@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -5895,6 +5896,463 @@ private:
     bool   wav_header_sent = false;
 };
 
+// Ming TTS: one continuous latent per backbone row, no audio token; the text is spoken in fragments, each one a fresh sequence
+// see MingTTS.synthesize() and build_input_ids() of the reference
+class ming_tts_gen_audio_pipeline : public mtmd_gen_audio_pipeline {
+public:
+    using mtmd_gen_audio_pipeline::mtmd_gen_audio_pipeline;
+
+    // step_gen() stops at the end of the last fragment
+    int32_t max_frames() const override { return 0; }
+    bool supports_cfg() const override { return true; }
+    bool supports_flow_steps() const override { return true; }
+
+    void reset() override {
+        fragments.clear();
+        i_frag = 0;
+        n_prompt_done = 0;
+        begin_fragment();
+        audio_pcm.clear();
+        out_buf.clear();
+        pcm_sent = 0;
+        wav_header_sent = false;
+        gen_state.reset();
+    }
+
+    int32_t set_input(const mtmd_helper_gen_audio_inp * inp) override {
+        reset();
+        seq_id     = inp->seq_id;
+        out_type   = inp->out_type;
+        stream     = inp->stream;
+        temp       = inp->temp;
+        cfg_scale  = inp->cfg_scale;
+        flow_steps = inp->flow_steps;
+        if (flow_steps != 0 && (flow_steps < 2 || flow_steps > 32)) {
+            LOG_ERR("mtmd_helper_gen_audio: ming_tts needs flow_steps in [2, 32] (0 = model default)\n");
+            return 2;
+        }
+        if (inp->speaker_ref && !mtmd_bitmap_is_voice(inp->speaker_ref)) {
+            LOG_ERR("mtmd_helper_gen_audio: ming_tts clones no voice yet, use one of its voices\n");
+            return 2;
+        }
+        tok_audio = find_special_token(vocab, "<audio>");
+        if (tok_audio == LLAMA_TOKEN_NULL) {
+            LOG_ERR("mtmd_helper_gen_audio: missing ming_tts audio tokens in vocab\n");
+            return 1;
+        }
+
+        std::string request = "Please generate speech based on the following description.\n";
+        const std::string text(inp->prompt, inp->prompt_len);
+        std::string language = script_language(text);
+        if (inp->lang && inp->lang[0]) {
+            language = language_name(inp->lang);
+            if (language.empty()) {
+                LOG_ERR("mtmd_helper_gen_audio: ming_tts speaks zh, en, de, es, fr, ko and ja, not \"%s\"\n", inp->lang);
+                return 2;
+            }
+        }
+        if (!language.empty()) {
+            request += "Target language: " + language + ".\n";
+        }
+
+        // the caption of the voice, as token ids
+        const char * voice = inp->speaker_ref ? mtmd_bitmap_get_id(inp->speaker_ref) : mtmd_gen_audio_voice_name(mctx, 0);
+        std::vector<llama_token> tail = tokenize("<|im_end|>\n", true);
+        append(tail, tokenize("<|im_start|>assistant\n", true));
+        if (voice) {
+            const std::string  name = std::string("voice.") + voice;
+            std::vector<float> ids(mtmd_gen_audio_read_tensor(mctx, name.c_str(), nullptr, 0));
+            if (ids.empty() || mtmd_gen_audio_read_tensor(mctx, name.c_str(), ids.data(), ids.size()) != ids.size()) {
+                LOG_ERR("mtmd_helper_gen_audio: unknown voice \"%s\"\n", voice);
+                return 1;
+            }
+            for (float id : ids) {
+                if (!(id >= 0.0f && id < (float) llama_vocab_n_tokens(vocab))) {
+                    LOG_ERR("mtmd_helper_gen_audio: voice \"%s\" has an invalid token\n", voice);
+                    return 1;
+                }
+                tail.push_back((llama_token) id);
+            }
+            append(tail, tokenize("<|im_end|>", true));
+        }
+        tail.push_back(tok_audio);
+
+        // each piece is tokenized on its own, like the reference
+        std::vector<llama_token> head = tokenize("<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n", true);
+        append(head, tokenize("<|im_start|>user\n", true));
+        append(head, tokenize(request, false));
+        append(head, tokenize(" Text input:\n", false));
+
+        // in Japanese the model often stops at the pause after a full stop, so a fragment has only one
+        for (const std::string & part : split_text(text, language == "Japanese")) {
+            std::vector<llama_token> ids = head;
+            append(ids, tokenize(part, false)); // special tokens in the text are plain text
+            append(ids, tail);
+            if ((int) ids.size() + min_rows > n_ctx_frag) {
+                LOG_ERR("mtmd_helper_gen_audio: a fragment of the text is too long (%zu tokens)\n", ids.size());
+                return 1;
+            }
+            fragments.push_back(std::move(ids));
+        }
+        if (fragments.empty()) {
+            LOG_ERR("mtmd_helper_gen_audio: empty prompt\n");
+            return 1;
+        }
+        if (llama_n_ctx_seq(lctx) < (uint32_t) n_ctx_frag) {
+            LOG_ERR("mtmd_helper_gen_audio: ming_tts needs a context of %d\n", n_ctx_frag);
+            return 1;
+        }
+        if (!clear_sequence()) {
+            return 1;
+        }
+        return init_gen_state(inp->seed) ? 0 : 1;
+    }
+
+    int32_t step_prompt(int32_t n_batch) override {
+        GGML_ASSERT(n_batch > 0);
+        if (i_frag >= fragments.size()) {
+            return 0;
+        }
+        const auto & ids = fragments[i_frag];
+        const int n = std::min(n_batch, (int) ids.size() - n_prompt_done);
+        if (n <= 0) {
+            return 0;
+        }
+        const bool last = n_prompt_done + n == (int) ids.size();
+        llama_batch_ext_ptr batch(llama_batch_ext_init(lctx));
+        if (!batch_set_tokens(batch.get(), ids.data() + n_prompt_done, n, pos, seq_id)) {
+            return -1;
+        }
+        llama_batch_ext_set_output_logits(batch.get(), n - 1, true);
+        if (llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+            LOG_ERR("mtmd_helper_gen_audio: prompt decode failed\n");
+            return -1;
+        }
+        if (last) {
+            const float * h = llama_get_embeddings_ith(lctx, -1);
+            h_state.assign(h, h + n_embd);
+        }
+        pos           += n;
+        n_prompt_done += n;
+        return (int32_t) ids.size() - n_prompt_done;
+    }
+
+    // the hidden state of the caller is not read, the server may decode other sequences in between
+    int32_t step_gen(llama_token sampled, const float * h_state_in, const float ** h_state_out, bool * out_stop) override {
+        GGML_UNUSED(sampled);
+        GGML_UNUSED(h_state_in);
+        *h_state_out = nullptr;
+        *out_stop    = false;
+        if (i_frag >= fragments.size()) {
+            *out_stop = true;
+            return 0;
+        }
+        // the prompt of every fragment but the first
+        while (h_state.empty()) {
+            if (step_prompt(std::min((int32_t) llama_n_batch(lctx), n_ctx_frag)) < 0) {
+                return 1;
+            }
+        }
+
+        mtmd_gen_inp inp = mtmd_gen_inp_default(mctx);
+        inp.type    = MTMD_GEN_PROCESS_TYPE_GEN_CODE;
+        inp.embd    = h_state.data();
+        inp.feats   = n_rows > 0 ? latents.data() + (size_t) (n_rows - 1) * n_latent : nullptr;
+        inp.n_feats = n_rows > 0 ? n_latent : 0;
+        if (temp >= 0.0f) {
+            inp.temp = temp;
+        }
+        if (flow_steps > 0) {
+            inp.n_steps = flow_steps;
+        }
+        if (cfg_scale > 0.0f) {
+            inp.cfg_scale = cfg_scale;
+        }
+        mtmd_gen_out out{};
+        if (mtmd_gen_audio_process(mctx, gen_state.get(), &inp, &out) != 0 || out.n_feats != n_latent) {
+            LOG_ERR("mtmd_helper_gen_audio: ming_tts gen_code failed\n");
+            return 1;
+        }
+        latents.insert(latents.end(), out.feats, out.feats + out.n_feats);
+        n_rows++;
+        h_state_buf  = h_state;
+        *h_state_out = h_state_buf.data();
+
+        // the latent of the stopping step is kept, a stop in the first steps is ignored
+        if ((out.is_eos && n_rows > min_rows) || pos >= n_ctx_frag) {
+            if (!decode_audio(true)) {
+                return 1;
+            }
+            i_frag++;
+            begin_fragment();
+            *out_stop = i_frag >= fragments.size();
+            return *out_stop || clear_sequence() ? 0 : 1;
+        }
+
+        std::vector<float> embd(out.embd, out.embd + n_embd);
+        decode_embd_batch batch(embd.data(), 1, 1, n_embd);
+        batch.set_position_normal(pos, seq_id);
+        batch.logits[0] = 1;
+        if (llama_process(lctx, LLAMA_PROCESS_TYPE_DECODE, batch.render(lctx, 0, 1)) != 0) {
+            LOG_ERR("mtmd_helper_gen_audio: decode failed\n");
+            return 1;
+        }
+        pos++;
+        const float * h = llama_get_embeddings_ith(lctx, -1);
+        h_state.assign(h, h + n_embd);
+        return 0;
+    }
+
+    int32_t get_output(int32_t * out_sample_rate, const char ** out_data, size_t * out_data_len, int64_t * out_n_samples) override {
+        *out_sample_rate = info.sample_rate;
+        // the caller may go on after this, so only the audio that later latents cannot change is returned
+        if (!decode_audio(false)) {
+            return 1;
+        }
+        // streaming: only the audio since the previous call
+        const size_t first = stream ? pcm_sent : 0;
+        const size_t n     = audio_pcm.size() - first;
+        pcm_sent = audio_pcm.size();
+        if (out_n_samples) {
+            *out_n_samples = (int64_t) n;
+        }
+        if (out_type == MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM) {
+            *out_data     = (const char *) (audio_pcm.data() + first);
+            *out_data_len = n * sizeof(float);
+            return 0;
+        }
+        out_buf.clear();
+        if (!stream) {
+            if (!write_wav16(out_buf, audio_pcm, info.sample_rate)) {
+                LOG_ERR("mtmd_helper_gen_audio: output too large for WAV\n");
+                return 1;
+            }
+        } else {
+            if (!wav_header_sent) {
+                write_wav16_header(out_buf, UINT32_MAX, info.sample_rate);
+                wav_header_sent = true;
+            }
+            append_wav16_pcm(out_buf, audio_pcm.data() + first, n);
+        }
+        *out_data     = out_buf.data();
+        *out_data_len = out_buf.size();
+        return 0;
+    }
+
+    // a caller that stops early still gets the audio of the latents so far
+    int32_t flush() override {
+        return decode_audio(true) ? 0 : 1;
+    }
+
+private:
+    static void append(std::vector<llama_token> & a, const std::vector<llama_token> & b) {
+        a.insert(a.end(), b.begin(), b.end());
+    }
+
+    std::vector<llama_token> tokenize(const std::string & text, bool special) const {
+        std::vector<llama_token> ids(text.size() + 16);
+        const int32_t n = llama_tokenize(vocab, text.c_str(), (int32_t) text.size(), ids.data(), (int32_t) ids.size(), false, special);
+        GGML_ASSERT(n >= 0 && "a token is at least one byte");
+        ids.resize(n);
+        return ids;
+    }
+
+    static std::string language_name(const std::string & lang) {
+        static const std::map<std::string, std::string> names = {
+            { "zh", "Chinese" }, { "en", "English" }, { "de", "German" }, { "es", "Spanish" }, { "fr", "French" }, { "ko", "Korean" }, { "ja", "Japanese" },
+        };
+        std::string key;
+        for (char c : lang) {
+            key += (char) std::tolower((unsigned char) c);
+        }
+        for (const auto & [code, name] : names) {
+            std::string lower = name;
+            lower[0] = (char) std::tolower((unsigned char) lower[0]);
+            if (key == lower || key == code || key.rfind(code + "-", 0) == 0 || key.rfind(code + "_", 0) == 0) {
+                return name;
+            }
+        }
+        return "";
+    }
+
+    // the language of a text in kana or hangul, or in han alone; empty for any other
+    static std::string script_language(const std::string & text) {
+        bool han = false;
+        for (size_t i = 0; i + 2 < text.size(); i++) {
+            const unsigned char c = (unsigned char) text[i];
+            if (c < 0xE3 || c > 0xED) {
+                continue;
+            }
+            const uint32_t cp = (c & 0x0Fu) << 12 | ((unsigned char) text[i + 1] & 0x3Fu) << 6 | ((unsigned char) text[i + 2] & 0x3Fu);
+            if (cp >= 0x3041 && cp <= 0x30FF) {
+                return "Japanese";
+            }
+            if (cp >= 0xAC00 && cp <= 0xD7A3) {
+                return "Korean";
+            }
+            han = han || (cp >= 0x4E00 && cp <= 0x9FFF);
+        }
+        return han ? "Chinese" : "";
+    }
+
+    // fragments end at a sentence where possible, else at a clause, else at a space; a wide (CJK, kana, hangul) character
+    // takes about as long to say as four others
+    static std::vector<std::string> split_text(const std::string & text, bool every_sentence) {
+        static const int max_width = 200;
+        std::vector<std::string> out;
+        std::string cur;
+        int    width = 0;
+        size_t cut[3] = { 0, 0, 0 }; // byte length of cur up to the last space, clause and sentence end
+        auto flush_at = [&](size_t n) {
+            std::string part = cur.substr(0, n);
+            cur.erase(0, n);
+            const size_t a = part.find_first_not_of(" \t\r\n"), b = part.find_last_not_of(" \t\r\n");
+            if (a != std::string::npos) {
+                out.push_back(part.substr(a, b - a + 1));
+            }
+            width = 0;
+            for (unsigned char c : cur) {
+                width += (c & 0xC0) == 0x80 ? 0 : c >= 0xE3 ? 4 : 1;
+            }
+            cut[0] = cut[1] = cut[2] = 0;
+        };
+        for (size_t i = 0; i < text.size();) {
+            const unsigned char c = (unsigned char) text[i];
+            const size_t n = std::min(text.size() - i, (size_t) (c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4));
+            const std::string ch = text.substr(i, n);
+            i += n;
+            cur   += c == '\n' || c == '\r' || c == '\t' ? std::string(" ") : ch;
+            width += c >= 0xE3 ? 4 : 1;
+            const bool at_space = i >= text.size() || std::isspace((unsigned char) text[i]);
+            if (ch == "\xE3\x80\x82" || ch == "\xEF\xBC\x81" || ch == "\xEF\xBC\x9F" || c == '\n' || ((c == '.' || c == '!' || c == '?') && at_space)) {
+                cut[2] = cur.size();
+                if (every_sentence) {
+                    // a closing bracket stays with what it closes
+                    if (text.compare(i, 3, "\xE3\x80\x8D") == 0 || text.compare(i, 3, "\xE3\x80\x8F") == 0) {
+                        cur += text.substr(i, 3);
+                        i += 3;
+                    }
+                    flush_at(cur.size());
+                }
+            } else if (ch == "\xEF\xBC\x8C" || ch == "\xE3\x80\x81" || ch == "\xEF\xBC\x9B" || ch == "\xEF\xBC\x9A" ||
+                       ((c == ',' || c == ';' || c == ':') && at_space)) {
+                cut[1] = cur.size();
+            } else if (c == ' ') {
+                cut[0] = cur.size();
+            }
+            while (width > max_width) {
+                flush_at(cut[2] ? cut[2] : cut[1] ? cut[1] : cut[0] ? cut[0] : cur.size());
+            }
+        }
+        flush_at(cur.size());
+        // the reference closes a text that has no end mark
+        if (!out.empty()) {
+            const unsigned char c = (unsigned char) out.back().back();
+            if (std::isalnum(c)) {
+                out.back() += '.';
+            }
+        }
+        return out;
+    }
+
+    void begin_fragment() {
+        pos = 0;
+        n_prompt_done = 0;
+        n_rows = 0;
+        n_rows_decoded = 0;
+        n_sent = 0;
+        finished = false;
+        h_state.clear();
+        latents.clear();
+    }
+
+    bool clear_sequence() {
+        if (!llama_memory_seq_rm(llama_get_memory(lctx), seq_id, 0, -1)) {
+            LOG_ERR("mtmd_helper_gen_audio: cannot reset the sequence\n");
+            return false;
+        }
+        return true;
+    }
+
+    // the audio decoder is causal, so the audio of the latents so far is final but for the end: the upsampling reads one latent
+    // ahead and the ISTFT overlaps 4 frames. at the end of a fragment, its trailing silence is cut to a fixed tail like in the
+    // reference, see trim_trailing_silence()
+    bool decode_audio(bool last) {
+        if (n_rows == n_rows_decoded && !last) {
+            return true;
+        }
+        if (n_rows == 0 || finished) {
+            return true;
+        }
+        n_rows_decoded = n_rows;
+        const size_t n_final = n_rows > 1 ? (size_t) (8 * n_rows - 7) * hop / 2 : 0; // 4 * n_rows - 3.5 frames
+        if (!last && n_final <= n_sent) {
+            return true;
+        }
+        mtmd_gen_inp inp = mtmd_gen_inp_default(mctx);
+        inp.type    = MTMD_GEN_PROCESS_TYPE_GEN_WAV;
+        inp.feats   = latents.data();
+        inp.n_feats = latents.size();
+        mtmd_gen_out out{};
+        if (mtmd_gen_audio_process(mctx, gen_state.get(), &inp, &out) != 0) {
+            LOG_ERR("mtmd_helper_gen_audio: ming_tts audio decode failed\n");
+            return false;
+        }
+        size_t n_end = n_final;
+        if (last) {
+            const size_t frame = (size_t) info.sample_rate / 10, keep = (size_t) info.sample_rate * 3 / 10;
+            size_t n = out.n_samples / frame;
+            for (; n > 0; n--) {
+                double sum = 0.0;
+                for (size_t i = (n - 1) * frame; i < n * frame; i++) {
+                    sum += std::fabs(out.audio[i]);
+                }
+                if (sum / frame > 1e-3) {
+                    break;
+                }
+            }
+            n_end    = std::min(out.n_samples, n * frame + keep);
+            finished = true;
+        }
+        if (n_end > n_sent) {
+            audio_pcm.insert(audio_pcm.end(), out.audio + n_sent, out.audio + n_end);
+            n_sent = n_end;
+        }
+        return true;
+    }
+
+    static constexpr int    min_rows   = 4;   // a stop needs step > 3
+    static constexpr size_t n_latent   = 64;
+    static constexpr size_t hop        = 882; // samples per STFT frame, 4 frames per latent
+    static constexpr int    n_ctx_frag = 512; // MAX_CACHE_LEN of the reference, prompt and latents of one fragment
+
+    llama_token tok_audio = LLAMA_TOKEN_NULL;
+    std::vector<std::vector<llama_token>> fragments; // prompt tokens
+    size_t i_frag        = 0;
+    int    n_prompt_done = 0;
+    int    n_rows         = 0;     // latents of the current fragment
+    int    n_rows_decoded = 0;     // latents at the last run of the audio decoder
+    size_t n_sent         = 0;     // samples of the current fragment in audio_pcm
+    bool   finished       = false; // the current fragment is decoded to its end
+
+    float   temp       = -1.0f;
+    float   cfg_scale  = 0.0f;
+    int32_t flow_steps = 0;
+
+    llama_seq_id seq_id = 0;
+    llama_pos    pos    = 0;
+    std::vector<float> h_state;     // of the next latent, empty until the prompt is read
+    std::vector<float> h_state_buf; // returned by step_gen()
+    std::vector<float> latents;     // of the current fragment
+
+    mtmd_helper_gen_audio_outtype out_type = MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV;
+    bool stream = false;
+    std::vector<float> audio_pcm;
+    std::vector<char>  out_buf;
+    size_t pcm_sent        = 0;
+    bool   wav_header_sent = false;
+};
+
 // Moshi family (e.g. Hibiki): full duplex, the caller drives the backbone with the rows of an audio stream (mtmd_audio_stream)
 // per frame: the caller decodes the stream row + h_state_out of the previous step, samples the text token from it,
 // then step_gen() turns the text token and the hidden state into the codes of the frame (depformer) and decodes their audio
@@ -6768,6 +7226,8 @@ static std::unique_ptr<mtmd_gen_audio_pipeline> make_pipeline(llama_context * lc
             return std::unique_ptr<mtmd_gen_audio_pipeline>(new fish_s2_gen_audio_pipeline(lctx, mctx));
         case MTMD_GEN_AUDIO_TYPE_MOSHI:
             return std::unique_ptr<mtmd_gen_audio_pipeline>(new moshi_gen_audio_pipeline(lctx, mctx));
+        case MTMD_GEN_AUDIO_TYPE_MING_TTS:
+            return std::unique_ptr<mtmd_gen_audio_pipeline>(new ming_tts_gen_audio_pipeline(lctx, mctx));
         case MTMD_GEN_AUDIO_TYPE_VOXCPM2:
             return std::unique_ptr<mtmd_gen_audio_pipeline>(new voxcpm2_gen_audio_pipeline(lctx, mctx));
         case MTMD_GEN_AUDIO_TYPE_REVERB:

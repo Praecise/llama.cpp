@@ -3414,6 +3414,94 @@ static void g6_fish_tfm_layer(mmproj_writer & w, const char * prefix, int il, in
     w.tensor(fmt(TN_LS_2, prefix, il, "weight"), {dim});
 }
 
+// ming_tts: flow head + aggregator (heads of 64), stop head, causal audio decoder with an ISTFT head, one voice caption
+static void g6_ming_tts_gen(mmproj_writer & w, const enc_hparams & hp0) {
+    const int64_t n_text = hp0.n_proj;
+    const int64_t n_lat  = 64; // latent_dim, fixed
+    enc_hparams hp = hp0;
+    hp.n_embd  = 128;
+    hp.n_head  = 2;
+    hp.n_layer = 1;
+    add_gen_audio_kv(w, PROJECTOR_TYPE_MING_TTS_GEN, hp, false);
+    const int64_t n_embd = hp.n_embd;
+    auto linear = [&](const std::string & name, int64_t n_in, int64_t n_out, bool bias = true) {
+        w.tensor(name + ".weight", {n_in, n_out});
+        if (bias) {
+            w.tensor(name + ".bias", {n_out});
+        }
+    };
+    // dec: Qwen2 layers, gated ffn, one kv head, no bias past q, k and v
+    auto layer = [&](const std::string & p, bool dec) {
+        const std::string q = p + ".blk.0.";
+        w.norm(q + "ln1.weight", n_embd);
+        linear(q + "attn_q", n_embd, n_embd);
+        linear(q + "attn_k", n_embd, dec ? 64 : n_embd);
+        linear(q + "attn_v", n_embd, dec ? 64 : n_embd);
+        linear(q + "attn_out", n_embd, n_embd, !dec);
+        w.norm(q + "ln2.weight", n_embd);
+        if (dec) {
+            linear(q + "ffn_gate", n_embd, hp.n_ff, false);
+        }
+        linear(q + "ffn_up", n_embd, hp.n_ff, !dec);
+        linear(q + "ffn_down", hp.n_ff, n_embd, !dec);
+    };
+    layer("a.gen.code", false);
+    layer("a.gen.agg", false);
+    layer("a.gen.dec", true);
+    linear("a.gen.dit.time_mlp.0", 256, n_embd);
+    linear("a.gen.dit.time_mlp.1", n_embd, n_embd);
+    linear("a.gen.dit.cond_proj", n_text, n_embd);
+    linear("a.gen.dit.in_proj", n_lat, n_embd);
+    w.norm("a.gen.dit.post_ln.weight", n_embd);
+    linear("a.gen.dit.out_proj", n_embd, n_lat);
+    linear("a.gen.stop_head", n_text, 2);
+    w.tensor("a.gen.agg.cls.weight", {n_embd});
+    linear("a.gen.agg.in_proj", n_lat, n_embd);
+    w.norm("a.gen.agg.post_ln.weight", n_embd);
+    linear("a.gen.agg.out_proj", n_embd, n_text);
+    linear("a.gen.dec.in_proj", n_lat, n_embd);
+    w.norm("a.gen.dec.post_ln.weight", n_embd);
+    linear("a.gen.dec.out_proj", n_embd, 3530);
+    w.tensor("voice.test", {8});
+}
+
+static bool g6_ming_tts_run(mtmd_context * ctx, std::vector<float> & out) {
+    auto st = g6_gen_state(ctx);
+    if (!st) {
+        return false;
+    }
+    const int n_text = 128;
+    const int n_lat  = 64;
+    std::vector<float> latents;
+    mtmd_gen_out o{};
+    for (int f = 0; f < 20; f++) {
+        std::vector<float> h = g6_normal(n_text, fmt("ming_tts.h%d", f));
+        mtmd_gen_inp inp = mtmd_gen_inp_default(ctx);
+        inp.type    = MTMD_GEN_PROCESS_TYPE_GEN_CODE;
+        inp.embd    = h.data();
+        inp.feats   = f == 0 ? nullptr : latents.data() + latents.size() - n_lat;
+        inp.n_feats = f == 0 ? 0 : n_lat;
+        o = {};
+        if (mtmd_gen_audio_process(ctx, st.get(), &inp, &o) != 0 || o.n_feats != (size_t) n_lat || !o.embd) {
+            return false;
+        }
+        out.insert(out.end(), o.feats, o.feats + o.n_feats);
+        out.insert(out.end(), o.embd, o.embd + n_text);
+        latents.insert(latents.end(), o.feats, o.feats + o.n_feats);
+    }
+    // 80 STFT frames, more than the attention window
+    mtmd_gen_inp inp = mtmd_gen_inp_default(ctx);
+    inp.type    = MTMD_GEN_PROCESS_TYPE_GEN_WAV;
+    inp.feats   = latents.data();
+    inp.n_feats = latents.size();
+    o = {};
+    if (mtmd_gen_audio_process(ctx, st.get(), &inp, &o) != 0 || o.n_samples != 20 * 4 * 882) {
+        return false;
+    }
+    out.insert(out.end(), o.audio, o.audio + o.n_samples);
+    return true;
+}
+
 // DAC residual unit of the voxcpm2 AudioVAE: depthwise dilated conv, then k = 1
 static void g6_dac_res(mmproj_writer & w, const std::string & q, int64_t c) {
     w.norm(q + ".snake1.alpha", c);
@@ -4143,6 +4231,11 @@ static bool make_mmproj_g6(projector_type proj, mmproj_writer & w, test_model & 
                 g6_fish_tables(w, hp.n_proj);
                 tm.audio = true;
                 tm.todo  = "Metal vs CPU: residual VQ codes flip on the 30 s and 45 s clips (NMSE 8.6e-3 and 1.4e-2), the 1 s clip matches; see the fast-math sin TODO in fish-s2-spkenc.cpp";
+            } break;
+        case PROJECTOR_TYPE_MING_TTS_GEN:
+            {
+                g6_ming_tts_gen(w, hp);
+                tm.gen  = g6_ming_tts_run;
             } break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             {
