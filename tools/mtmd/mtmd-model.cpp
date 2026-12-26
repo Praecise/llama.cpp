@@ -682,6 +682,13 @@ struct mtmd_model_loader {
                         get_u32(KEY_PROJ_SCALE_FACTOR, hparams.n_merge, false);
                     } break;
 
+                case PROJECTOR_TYPE_PALIGEMMA:
+                    {
+                        // the image is stretched to a fixed square size
+                        hparams.image_resize_algo = RESIZE_ALGO_BICUBIC;
+                        hparams.image_resize_pad  = PAD_NONE;
+                    } break;
+
                 case PROJECTOR_TYPE_GEMMA4V:
                 case PROJECTOR_TYPE_GEMMA4UV:
                     {
@@ -2411,6 +2418,11 @@ struct mtmd_model_loader {
                 {
                     model.mm_input_proj_w = get_tensor(TN_MM_INP_PROJ);
                     model.mm_soft_emb_norm_w = get_tensor(TN_MM_SOFT_EMB_N);
+                } break;
+            case PROJECTOR_TYPE_PALIGEMMA:
+                {
+                    model.mm_fc_w = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                    model.mm_fc_b = get_tensor(mtmd_format(TN_MM_PROJECTOR, "bias"));
                 } break;
             case PROJECTOR_TYPE_GEMMA4V:
                 {
@@ -5590,6 +5602,7 @@ int mtmd_model::n_mmproj_embd() const {
         case PROJECTOR_TYPE_GEMMA4A:
         case PROJECTOR_TYPE_GEMMA4UA:
             return mm_input_proj_w->ne[1];
+        case PROJECTOR_TYPE_PALIGEMMA:
         case PROJECTOR_TYPE_IDEFICS3:
         case PROJECTOR_TYPE_MUSE_SPARK_AUDIO:
             return mm_fc_w->ne[1];

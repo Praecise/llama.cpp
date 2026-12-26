@@ -884,6 +884,9 @@ struct mtmd_context {
     bool has_prompt_img_size = false;
 
     // string template for slice image delimiters with row/col (idefics3)
+    // PaliGemma puts BOS after the leading media, not at the start of the prompt
+    bool bos_after_media = false;
+
     std::string sli_img_start_tmpl;
 
     std::unique_ptr<mtmd_audio_preprocessor> audio_preproc;
@@ -1197,6 +1200,12 @@ struct mtmd_context {
                     // - see LDP/COGVLM branch above) and emit image_grid_pinpoints in the conversion
                     // script.
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
+                } break;
+            case PROJECTOR_TYPE_PALIGEMMA:
+                {
+                    // (image embeddings) <bos> ...
+                    bos_after_media = true;
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(ctx_v);
                 } break;
             case PROJECTOR_TYPE_GEMMA3:
             case PROJECTOR_TYPE_GEMMA3NV:
@@ -1902,7 +1911,7 @@ struct mtmd_tokenizer {
             }
             if (add_special && tok_first != LLAMA_TOKEN_NULL) {
                 size_t i_first = 0;
-                while (is_enc_dec && i_first < cur.entries.size() && cur.entries[i_first].type != MTMD_INPUT_CHUNK_TYPE_TEXT) {
+                while ((is_enc_dec || ctx->bos_after_media) && i_first < cur.entries.size() && cur.entries[i_first].type != MTMD_INPUT_CHUNK_TYPE_TEXT) {
                     i_first++;
                 }
                 // if first chunk is text, we add BOS token to first text chunk
@@ -4886,9 +4895,19 @@ bool mtmd_decode_use_non_causal(const mtmd_context * ctx, const mtmd_input_chunk
                 return n_embd != 1536 && n_embd != 2560;
             }
         case PROJECTOR_TYPE_GEMMA4UV:
+        case PROJECTOR_TYPE_PALIGEMMA:
         case PROJECTOR_TYPE_GEMMA3:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_DEEPSEEK4V:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool mtmd_decode_use_non_causal_mixed(const mtmd_context * ctx) {
+    switch (ctx->proj_type_v()) {
+        case PROJECTOR_TYPE_PALIGEMMA:
             return true;
         default:
             return false;
