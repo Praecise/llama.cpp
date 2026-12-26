@@ -1735,6 +1735,7 @@ bool llm_arch_supports_mixed_batch(const llm_arch & arch) {
         case LLM_ARCH_LIMITE:
         case LLM_ARCH_INKLING2:
         case LLM_ARCH_INKLING2_LOOP:
+        case LLM_ARCH_LONGCAT_FLASH: // the n-gram embeddings are looked up from the tokens
             return false;
         default:
             return true;
