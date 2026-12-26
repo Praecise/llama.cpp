@@ -122,6 +122,15 @@ class Gemma2Model(TextModel):
         yield from super().modify_tensors(data_torch, name, bid)
 
 
+@ModelBase.register("VaultGemmaForCausalLM")
+@ModelBase.example("google/vaultgemma-1b")
+class VaultGemmaModel(Gemma2Model):
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if name.endswith(("post_attention_layernorm.weight", "post_feedforward_layernorm.weight")):
+            raise ValueError(f"unexpected VaultGemma tensor {name}")
+        yield from super().modify_tensors(data_torch, name, bid)
+
+
 @ModelBase.register("Gemma3ForCausalLM", "Gemma3ForConditionalGeneration")
 # [TAG_HF_EXAMPLE_GATED] google/gemma-3-4b-it is gated
 @ModelBase.example("trl-internal-testing/tiny-Gemma3ForConditionalGeneration", "hf-tiny-v2/tiny-random-Gemma3ForCausalLM")

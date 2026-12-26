@@ -181,3 +181,20 @@ class OlmoeModel(TextModel):
             experts = [k for d in self._experts for k in d.keys()]
             if len(experts) > 0:
                 raise ValueError(f"Unprocessed experts: {experts}")
+
+
+@ModelBase.register("FlexOlmoForCausalLM")
+@ModelBase.example("allenai/FlexOlmo-7x7B-1T")
+class FlexOlmoModel(OlmoeModel):
+    def set_gguf_parameters(self):
+        TextModel.set_gguf_parameters(self)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        for suffix, tensor in (
+            (".post_attention_layernorm.weight",   gguf.MODEL_TENSOR.ATTN_POST_NORM),
+            (".post_feedforward_layernorm.weight", gguf.MODEL_TENSOR.FFN_POST_NORM),
+        ):
+            if name.endswith(suffix):
+                yield self.format_tensor_name(tensor, bid), data_torch
+                return
+        yield from super().modify_tensors(data_torch, name, bid)
