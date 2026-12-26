@@ -97,6 +97,7 @@ struct mtmd_hparams {
     std::vector<mtmd_image_size> image_res_candidates;
     int32_t preproc_min_tiles = 0;
     int32_t preproc_max_tiles = 0;
+    int32_t preproc_image_width = 0; // nemotron parse: the page is image_size high
     int32_t preproc_overlap_patches = 0; // molmo2: patches that a tile shares with its neighbour, dropped on each side
     // granite docling: more tiles for the pages that preproc_max_tiles would shrink too much
     int32_t preproc_dense_max_tiles  = 0;

@@ -1215,6 +1215,10 @@ struct mtmd_context {
                     img_end = "<end_of_image>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
+            case PROJECTOR_TYPE_NEMOTRON_PARSE:
+                {
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_nemotron_parse>(models.v.get());
+                } break;
             case PROJECTOR_TYPE_OVIS2_5:
                 {
                     // the start and end embeddings are part of the image embeddings

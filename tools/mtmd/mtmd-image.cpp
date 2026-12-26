@@ -2394,6 +2394,49 @@ mtmd_image_preproc_out mtmd_image_preprocessor_granite::preprocess(const mtmd_im
 }
 
 //
+// mtmd_image_preprocessor_nemotron_parse
+//
+
+mtmd_image_preproc_out mtmd_image_preprocessor_nemotron_parse::preprocess(const mtmd_image_u8 & img) const {
+    const int max_w = hparams.preproc_image_width;
+    const int max_h = hparams.image_size;
+
+    // only shrink
+    int w = img.get_size().width;
+    int h = img.get_size().height;
+    const double ratio = (double) w / h;
+    if (h > max_h) {
+        h = max_h;
+        w = std::max(1, (int) (h * ratio));
+    }
+    if (w > max_w) {
+        w = max_w;
+        h = std::max(1, (int) (w / ratio));
+    }
+
+    mtmd_image_u8 resized;
+    img_tool::resize(img, resized, { w, h }, hparams.image_resize_algo, PAD_NONE);
+
+    // white page, image in the center
+    mtmd_image_u8 page;
+    page.set_size({ max_w, max_h }, img.is_placeholder());
+    if (!img.is_placeholder()) {
+        const int off_x = (max_w - w) / 2;
+        const int off_y = (max_h - h) / 2;
+        for (int y = 0; y < max_h; y++) {
+            for (int x = 0; x < max_w; x++) {
+                const bool inside = x >= off_x && x < off_x + w && y >= off_y && y < off_y + h;
+                page.set_pixel(x, y, inside ? resized.get_pixel(x - off_x, y - off_y) : std::array<uint8_t, 3>{ 255, 255, 255 });
+            }
+        }
+    }
+
+    mtmd_image_preproc_out output;
+    output.append(hparams, page, true);
+    return output;
+}
+
+//
 // mtmd_image_preprocessor_molmo2
 //
 
@@ -2414,7 +2457,10 @@ static mtmd_image_u8 resize_bilinear_no_antialias(const mtmd_image_u8 & src, con
     const auto ys = samples(src.get_size().height, size.height);
 
     mtmd_image_u8 dst;
-    dst.set_size(size, false);
+    dst.set_size(size, src.is_placeholder());
+    if (src.is_placeholder()) {
+        return dst;
+    }
     for (int y = 0; y < size.height; y++) {
         for (int x = 0; x < size.width; x++) {
             const auto p00 = src.get_pixel(xs[x].i0, ys[y].i0);
@@ -2467,8 +2513,11 @@ mtmd_image_preproc_out mtmd_image_preprocessor_molmo2::preprocess(const mtmd_ima
     const mtmd_image_u8 canvas   = resize_bilinear_no_antialias(img, { grid_x * window + margin, grid_y * window + margin });
 
     mtmd_image_u8 stacked;
-    stacked.set_size({ tile, tile * (1 + grid_x * grid_y) }, false);
+    stacked.set_size({ tile, tile * (1 + grid_x * grid_y) }, img.is_placeholder());
     const auto copy_tile = [&](const mtmd_image_u8 & src, int src_x, int src_y, int dst_idx) {
+        if (src.is_placeholder()) {
+            return;
+        }
         for (int y = 0; y < tile; y++) {
             for (int x = 0; x < tile; x++) {
                 stacked.set_pixel(x, dst_idx * tile + y, src.get_pixel(src_x + x, src_y + y));

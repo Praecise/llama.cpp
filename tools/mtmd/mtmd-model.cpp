@@ -1333,6 +1333,17 @@ struct mtmd_model_loader {
 
                         hparams.set_warmup_n_tokens(28*28); // avoid OOM on warmup
                     } break;
+                case PROJECTOR_TYPE_NEMOTRON_PARSE:
+                    {
+                        hparams.n_merge = 4; // 4 patches of a row per token
+                        hparams.image_resize_algo = RESIZE_ALGO_BILINEAR;
+                        get_u32(KEY_PREPROC_IMAGE_WIDTH, hparams.preproc_image_width);
+                        if (hparams.preproc_image_width <= 0 || hparams.preproc_image_width > hparams.image_size ||
+                            hparams.preproc_image_width % (hparams.patch_size * hparams.n_merge) != 0) {
+                            throw std::runtime_error(mtmd_format("%s: invalid page width %d\n", __func__, hparams.preproc_image_width));
+                        }
+                        hparams.warmup_image_size = hparams.image_size / 2; // the page is not square
+                    } break;
                 case PROJECTOR_TYPE_OVIS2_5:
                     {
                         hparams.rope_theta = 10000.0f;
@@ -2610,6 +2621,20 @@ struct mtmd_model_loader {
             case PROJECTOR_TYPE_IDEFICS3:
                 {
                     model.mm_fc_w = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                } break;
+            case PROJECTOR_TYPE_NEMOTRON_PARSE:
+                {
+                    model.mm_0_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "weight"));
+                    model.mm_0_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "bias"));
+                    model.mm_1_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 1, "weight"));
+                    model.mm_1_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 1, "bias"));
+                    model.mm_2_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
+                    model.mm_3_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "weight"));
+                    model.mm_3_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "bias"));
+                    model.mm_4_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 4, "weight"));
+                    model.mm_4_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 4, "bias"));
+                    model.mm_5_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 5, "weight"));
+                    model.mm_5_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 5, "bias"));
                 } break;
             case PROJECTOR_TYPE_OVIS2_5:
                 {
@@ -5443,6 +5468,11 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
             {
                 n_patches += 2; // for BOI and EOI token embeddings
             } break;
+        case PROJECTOR_TYPE_NEMOTRON_PARSE:
+            {
+                // the last one is the summary
+                n_patches = (img->nx() / params.patch_size / params.n_merge) * (img->ny() / params.patch_size) + 1;
+            } break;
         case PROJECTOR_TYPE_OVIS2_5:
             {
                 // the start and end embeddings are around the merged patches
@@ -5770,6 +5800,8 @@ int mtmd_model::n_mmproj_embd() const {
         case PROJECTOR_TYPE_GRANITE4_VISION:
             return qf_proj_blocks.size() * hparams.projection_dim;
         case PROJECTOR_TYPE_MOLMO2:
+            return mm_2_w->ne[1];
+        case PROJECTOR_TYPE_NEMOTRON_PARSE:
             return mm_2_w->ne[1];
         case PROJECTOR_TYPE_OVIS2_5:
             return mm_tok_embd->ne[0];

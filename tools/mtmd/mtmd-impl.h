@@ -57,6 +57,7 @@
 #define KEY_IMAGE_MAX_PIXELS        "clip.vision.image_max_pixels"
 #define KEY_PREPROC_MIN_TILES       "clip.vision.preproc_min_tiles"
 #define KEY_PREPROC_MAX_TILES       "clip.vision.preproc_max_tiles"
+#define KEY_PREPROC_IMAGE_WIDTH      "clip.vision.preproc_image_width"
 #define KEY_PREPROC_OVERLAP_PATCHES  "clip.vision.preproc_overlap_patches"
 #define KEY_PREPROC_DENSE_MAX_TILES  "clip.vision.preproc_dense_max_tiles"
 #define KEY_PREPROC_DENSE_MAX_SCALE  "clip.vision.preproc_dense_max_scale"
@@ -656,6 +657,7 @@ enum projector_type {
     PROJECTOR_TYPE_GOT_OCR2,
     PROJECTOR_TYPE_MOLMO2,
     PROJECTOR_TYPE_OVIS2_5,
+    PROJECTOR_TYPE_NEMOTRON_PARSE,
     PROJECTOR_TYPE_MIMO_AUDIO,
     PROJECTOR_TYPE_QWEN3TTS_SPKENC,
     PROJECTOR_TYPE_QWEN3TTS_GEN,
@@ -770,6 +772,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_GOT_OCR2,          "got_ocr2"},
     { PROJECTOR_TYPE_MOLMO2,            "molmo2"},
     { PROJECTOR_TYPE_OVIS2_5,           "ovis2_5"},
+    { PROJECTOR_TYPE_NEMOTRON_PARSE,    "nemotron_parse"},
     { PROJECTOR_TYPE_MIMO_AUDIO,        "mimo_audio"},
     { PROJECTOR_TYPE_PARAKEET,          "parakeet"},
     { PROJECTOR_TYPE_QWEN3TTS_SPKENC,   "qwen3tts_spkenc"},

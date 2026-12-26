@@ -106,6 +106,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
     { LLM_ARCH_T5,               "t5"               },
     { LLM_ARCH_T5ENCODER,        "t5encoder"        },
     { LLM_ARCH_COHERE_ASR_V2,    "cohere_asr_v2"    },
+    { LLM_ARCH_NEMOTRON_PARSE,   "nemotron_parse"   },
     { LLM_ARCH_JAIS,             "jais"             },
     { LLM_ARCH_JAIS2,            "jais2"            },
     { LLM_ARCH_NEMOTRON,         "nemotron"         },
@@ -1777,6 +1778,7 @@ bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
         case LLM_ARCH_BITNET:
         case LLM_ARCH_T5:
         case LLM_ARCH_COHERE_ASR_V2:
+        case LLM_ARCH_NEMOTRON_PARSE:
         case LLM_ARCH_NEMOTRON_H:
         case LLM_ARCH_NEMOTRON_H_MOE:
         case LLM_ARCH_GRANITE_HYBRID:
@@ -1824,6 +1826,7 @@ bool llama_arch_supports_save(llm_arch arch) {
         case LLM_ARCH_BITNET:
         case LLM_ARCH_T5:
         case LLM_ARCH_COHERE_ASR_V2:
+        case LLM_ARCH_NEMOTRON_PARSE:
         case LLM_ARCH_STEP35:
         case LLM_ARCH_INKLING: // add_kv_from_model does not write the inkling.* hparams
         case LLM_ARCH_DIFFUSION_GEMMA: // add_kv_from_model does not write diffusion.canvas_length

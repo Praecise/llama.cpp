@@ -1655,6 +1655,9 @@ class GGUFWriter:
     def add_vision_preproc_max_tiles(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_MAX_TILES, value)
 
+    def add_vision_preproc_image_width(self, value: int) -> None:
+        self.add_uint32(Keys.ClipVision.PREPROC_IMAGE_WIDTH, value)
+
     def add_vision_preproc_overlap_patches(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_OVERLAP_PATCHES, value)
 

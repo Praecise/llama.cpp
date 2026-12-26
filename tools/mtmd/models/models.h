@@ -1108,6 +1108,11 @@ struct mtmd_graph_granite_docling : mtmd_graph {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_nemotron_parse : mtmd_graph {
+    mtmd_graph_nemotron_parse(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
 struct mtmd_graph_ovis2_5 : mtmd_graph {
     mtmd_graph_ovis2_5(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
     ggml_cgraph * build() override;

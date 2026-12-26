@@ -381,6 +381,12 @@ struct mtmd_image_preprocessor_granite : mtmd_image_preprocessor_llava_uhd {
     mtmd_image_preproc_out preprocess(const mtmd_image_u8 & img) const override;
 };
 
+// fixed page size, the image is never enlarged, white padding around it
+struct mtmd_image_preprocessor_nemotron_parse : mtmd_image_preprocessor {
+    mtmd_image_preprocessor_nemotron_parse(const mtmd_model * model) : mtmd_image_preprocessor(model) {}
+    mtmd_image_preproc_out preprocess(const mtmd_image_u8 & img) const override;
+};
+
 // stacks the overview and the overlapping tiles into one image, assembled in a single graph
 // ref: https://github.com/huggingface/transformers/blob/main/src/transformers/models/molmo2/modular_molmo2.py
 struct mtmd_image_preprocessor_molmo2 : mtmd_image_preprocessor {

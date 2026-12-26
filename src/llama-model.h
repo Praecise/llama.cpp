@@ -297,6 +297,7 @@ struct llama_layer {
     struct ggml_tensor * attn_norm_gate_a = nullptr; // axk2
     struct ggml_tensor * attn_norm_gate_b = nullptr; // axk2
     struct ggml_tensor * attn_norm_cross = nullptr;
+    struct ggml_tensor * attn_norm_cross_b = nullptr;
     struct ggml_tensor * attn_q_norm_cross = nullptr;
     struct ggml_tensor * attn_k_norm_cross = nullptr;
     struct ggml_tensor * attn_norm_enc   = nullptr;
@@ -328,6 +329,10 @@ struct llama_layer {
     struct ggml_tensor * wk_cross  = nullptr;
     struct ggml_tensor * wv_cross  = nullptr;
     struct ggml_tensor * wo_cross  = nullptr;
+    struct ggml_tensor * wq_cross_b = nullptr;
+    struct ggml_tensor * wk_cross_b = nullptr;
+    struct ggml_tensor * wv_cross_b = nullptr;
+    struct ggml_tensor * wo_cross_b = nullptr;
     struct ggml_tensor * wq_enc    = nullptr;
     struct ggml_tensor * wk_enc    = nullptr;
     struct ggml_tensor * wv_enc    = nullptr;
