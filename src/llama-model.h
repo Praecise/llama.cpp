@@ -1059,6 +1059,11 @@ struct llama_model {
     const float * tensor_split() const;
 
     uint32_t n_gpu_layers() const;
+
+    // layers whose weights are placed once, the other layers reuse them with a cache of their own
+    virtual uint32_t n_layer_physical() const { return hparams.n_layer_all - layer_reuse.size(); }
+    virtual int layer_to_physical(int il) const { return il < (int) n_layer_physical() ? il : layer_reuse[il - n_layer_physical()]; }
+
     llama_split_mode split_mode() const;
     bool no_alloc() const;
 

@@ -45,6 +45,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
     switch (arch) {
         case LLM_ARCH_CLIP:
             return new llama_model_clip(params);
+        case LLM_ARCH_DORY2:
+            return new llama_model_dory2(params);
         case LLM_ARCH_LLAMA:
             return new llama_model_llama(params);
         case LLM_ARCH_LLAMA4:
@@ -1950,8 +1952,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     const bool use_mlock      = params.load_mode == LLAMA_LOAD_MODE_MLOCK || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK;
     const auto & tensor_split = params.tensor_split;
 
-    // Place each set of weights once. Extra KV slots reuse the original layer and device.
-    const int n_layer_all = llama_model_n_layer_offload(this);
+    // Place each set of weights once. A layer that repeats another one uses its weights and its device.
+    const int n_layer_physical = this->n_layer_physical();
     const int n_gpu_layers = this->n_gpu_layers();
 
     const bool use_mmap_buffer = true;
@@ -2035,10 +2037,10 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         splits[i] = split_sum != 0.0f ? splits[i] / split_sum : float(i + 1) / n_devices();
     }
 
-    const int i_gpu_start = std::max(n_layer_all + 1 - n_gpu_layers, 0);
-    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_all + 1);
+    const int i_gpu_start = std::max(n_layer_physical + 1 - n_gpu_layers, 0);
+    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_physical + 1);
     auto get_layer_buft_list = [&](int il) -> llama_model::impl::layer_dev {
-        const bool is_swa = il < n_layer_all && hparams.is_swa(il);
+        const bool is_swa = il < n_layer_physical && hparams.is_swa(il);
         if (il < i_gpu_start || (il - i_gpu_start) >= act_gpu_layers) {
             LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", il, ggml_backend_dev_name(cpu_dev), is_swa);
             return {cpu_dev, &pimpl->cpu_buft_list};
@@ -2054,13 +2056,13 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     pimpl->dev_input = { cpu_dev, &pimpl->cpu_buft_list };
 
     // assign the repeating layers to the devices according to the splits
-    pimpl->dev_layer.resize(hparams.n_layer_all);
-    for (int il = 0; il < n_layer_all; ++il) {
+    pimpl->dev_layer.resize(n_layer_physical);
+    for (int il = 0; il < n_layer_physical; ++il) {
         pimpl->dev_layer[il] = get_layer_buft_list(il);
     }
 
     // assign the output layer
-    pimpl->dev_output = get_layer_buft_list(n_layer_all);
+    pimpl->dev_output = get_layer_buft_list(n_layer_physical);
 
     const auto TENSOR_NOT_REQUIRED = llama_model_loader::TENSOR_NOT_REQUIRED;
 
@@ -2080,10 +2082,16 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         // call the per-model loading function
         load_arch_tensors(ml);
 
-        for (int i = 0; i < n_layer_all; ++i) {
-            auto & layer = layers[i];
+        std::vector<int> first(n_layer_physical, -1);
+        for (int il = 0; il < (int) hparams.n_layer_all; ++il) {
+            auto & layer = layers[il];
+            const int i = layer_to_physical(il);
+            if (first[i] >= 0) {
+                continue;
+            }
+            first[i] = il;
 
-            if (hparams.has_kv(i)) {
+            if (hparams.has_kv(il)) {
                 layer.k_cache_s = create_tensor(tn(LLM_TENSOR_ATTN_K, "k_scale", i), {1}, TENSOR_NOT_REQUIRED);
                 layer.v_cache_s = create_tensor(tn(LLM_TENSOR_ATTN_V, "v_scale", i), {1}, TENSOR_NOT_REQUIRED);
 
@@ -2094,9 +2102,11 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
             }
         }
         post_arch_tensors(ml);
-        for (size_t i = 0; i < layer_reuse.size(); ++i) {
-            layers[n_layer_all + i] = layers[layer_reuse[i]];
-            pimpl->dev_layer[n_layer_all + i] = pimpl->dev_layer[layer_reuse[i]];
+        for (int il = 0; il < (int) hparams.n_layer_all; ++il) {
+            const int il_first = first[layer_to_physical(il)];
+            if (il != il_first) {
+                layers[il] = layers[il_first];
+            }
         }
     }
 
@@ -2226,7 +2236,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     }
 
     if (llama_supports_gpu_offload()) {
-        const int n_gpu = std::min(n_gpu_layers, n_layer_all);
+        const int n_gpu = std::min(n_gpu_layers, n_layer_physical);
 
         int n_repeating = n_gpu;
         if (n_repeating > 0) {
@@ -2235,8 +2245,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         }
         LLAMA_LOG_INFO("%s: offloading %d repeating layers to GPU\n", __func__, n_repeating);
 
-        const int max_backend_supported_layers = n_layer_all + 1;
-        const int max_offloadable_layers       = n_layer_all + 1;
+        const int max_backend_supported_layers = n_layer_physical + 1;
+        const int max_offloadable_layers       = n_layer_physical + 1;
 
         LLAMA_LOG_INFO("%s: offloaded %d/%d layers to GPU\n", __func__, std::min(n_gpu_layers, max_offloadable_layers), max_backend_supported_layers);
     }
@@ -3000,7 +3010,7 @@ void llama_model::print_info() const {
 }
 
 ggml_backend_dev_t llama_model::dev_layer(int il) const {
-    return pimpl->dev_layer.at(il).dev;
+    return pimpl->dev_layer.at(layer_to_physical(il)).dev;
 }
 
 ggml_backend_dev_t llama_model::dev_output() const {
@@ -3049,7 +3059,7 @@ static ggml_backend_buffer_type_t select_buft(const buft_list_t & buft_list, con
 
 ggml_backend_buffer_type_t llama_model::select_buft(int il) const {
     return ::select_buft(
-            *pimpl->dev_layer.at(il).buft_list,
+            *pimpl->dev_layer.at(layer_to_physical(il)).buft_list,
             [&](ggml_context * ctx) {
                 ggml_tensor * cur = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, hparams.n_embd);
                 ggml_tensor * layer_dir = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, hparams.n_embd);
@@ -3597,8 +3607,11 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                         // all layers have both an attention KV cache and a recurrent (conv) state
                         filter_attn = [&](uint32_t) { return true; };
                         filter_recr = [&](uint32_t) { return true; };
-                    } else if (arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE) {
+                    } else if (arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE || arch == LLM_ARCH_DORY2) {
                         filter_attn = [&](uint32_t il) {
+                            if (arch == LLM_ARCH_DORY2 && static_cast<const llama_model_dory2 &>(*this).cache_layer[il] != il) {
+                                return false;
+                            }
                             return !hparams.is_recr(il) && hparams.n_ff(il) == 0;
                         };
                         filter_recr = [&](uint32_t il) {
@@ -3904,7 +3917,7 @@ int32_t llama_model_n_layer(const llama_model * model) {
 }
 
 uint32_t llama_model_n_layer_offload(const llama_model * model) {
-    return model->hparams.n_layer_all - model->layer_reuse.size();
+    return model->n_layer_physical();
 }
 
 int32_t llama_model_n_layer_nextn(const llama_model * model) {
@@ -3972,6 +3985,7 @@ const char * llama_model_decision_label(const struct llama_model * model, uint32
 llama_rope_type llama_model_rope_type(const llama_model * model) {
     switch (model->arch) {
         // these models do not use RoPE
+        case LLM_ARCH_DORY2:
         case LLM_ARCH_CLIP:
         case LLM_ARCH_GPT2:
         case LLM_ARCH_GPTJ:
