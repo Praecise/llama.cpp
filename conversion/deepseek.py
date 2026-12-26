@@ -482,6 +482,16 @@ class DeepseekV2Model(TextModel):
             if match and int(match.group(1)) >= block_count:
                 return
 
+        # already stacked experts, gate and up fused over the output dim, gate first
+        if name.endswith(".mlp.experts.gate_up_proj"):
+            gate, up = data_torch.chunk(2, dim=1)
+            yield from super().modify_tensors(gate, name.replace("gate_up_proj", "gate_proj.weight"), bid)
+            yield from super().modify_tensors(up, name.replace("gate_up_proj", "up_proj.weight"), bid)
+            return
+        if name.endswith(".mlp.experts.down_proj"):
+            yield from super().modify_tensors(data_torch, name + ".weight", bid)
+            return
+
         # process the experts separately
         if self.merge_expert and name.find("mlp.experts") != -1:
             n_experts = self.hparams["n_routed_experts"]

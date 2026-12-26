@@ -186,6 +186,8 @@ class OlmoeModel(TextModel):
 @ModelBase.register("FlexOlmoForCausalLM")
 @ModelBase.example("allenai/FlexOlmo-7x7B-1T")
 class FlexOlmoModel(OlmoeModel):
+    model_arch = gguf.MODEL_ARCH.OLMOE
+
     def set_gguf_parameters(self):
         TextModel.set_gguf_parameters(self)
 

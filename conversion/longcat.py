@@ -132,7 +132,7 @@ class LongcatFlashModel(TextModel):
         if rest == "mlp.router.classifier.weight":
             yield self.format_tensor_name(gguf.MODEL_TENSOR.FFN_GATE_INP, layer), data_torch
             return
-        if rest == "mlp.router.e_score_correction_bias":
+        if rest in ("mlp.router.e_score_correction_bias", "mlp.router.e_score_correction.bias"):
             yield self.format_tensor_name(gguf.MODEL_TENSOR.FFN_EXP_PROBS_B, layer, ".bias"), data_torch
             return
 

@@ -2226,7 +2226,11 @@ class TextModel(ModelBase):
         tokenizer = AutoTokenizer.from_pretrained(self.dir_model)
         assert tokenizer is not None
         vocab_size = self.hparams.get("vocab_size", len(tokenizer.vocab))
-        assert max(tokenizer.vocab.values()) < vocab_size
+        # an added token past the embedding table has no weights, the model cannot take it
+        outside = {t for t, i in tokenizer.vocab.items() if i >= vocab_size}
+        assert outside <= set(tokenizer.get_added_vocab())
+        if outside:
+            logger.warning(f"Leaving out added tokens without an embedding: {sorted(outside)}")
 
         tokpre = self.get_vocab_base_pre(tokenizer)
 
