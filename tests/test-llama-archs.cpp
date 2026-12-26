@@ -1033,7 +1033,13 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_KDA_GATE_LOWER_BOUND,        -5.0f);
 
     if (arch == LLM_ARCH_LONGCAT_FLASH) {
-        ms.add_kv(LLM_KV_EXPERT_ZERO_COUNT, uint32_t(2));
+        ms.add_kv(LLM_KV_EXPERT_ZERO_COUNT,          uint32_t(2));
+        ms.add_kv(LLM_KV_PLE_NGRAM_SIZE,             uint32_t(3));
+        ms.add_kv(LLM_KV_PLE_HEADS_PER_NGRAM,        uint32_t(2));
+        ms.add_kv(LLM_KV_PLE_EOS_TOKEN_ID,           uint32_t(2));
+        ms.add_kv(LLM_KV_EMBEDDING_LENGTH_PER_LAYER, uint32_t(32));
+        ms.add_kv(LLM_KV_PLE_HEAD_VOCAB_SIZES,       std::vector<uint64_t>{ 257, 259, 261, 263 });
+        ms.add_kv(LLM_KV_PLE_HEAD_OFFSETS,           std::vector<uint64_t>{ 0, 257, 516, 777 });
     }
     if (arch == LLM_ARCH_BAILINGMOE25) {
         ms.add_kv(LLM_KV_ATTENTION_VALUE_LENGTH, uint32_t(128));

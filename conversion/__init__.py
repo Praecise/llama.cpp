@@ -215,6 +215,7 @@ TEXT_MODEL_MAP: dict[str, str] = {
     "LimiteForCausalLM": "limite",
     "Llama4ForCausalLM": "llama",
     "LongcatFlashForCausalLM": "longcat",
+    "LongcatFlashNgramForCausalLM": "longcat",
     "Llama4ForConditionalGeneration": "llama",
     "LlamaBidirectionalModel": "llama",
     "LlamaForCausalLM": "llama",

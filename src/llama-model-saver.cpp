@@ -397,7 +397,9 @@ void llama_model_saver::add_kv_from_model() {
                 ple_layers.push_back(il);
             }
         }
-        add_kv(LLM_KV_PLE_LAYERS,            ple_layers);
+        if (!ple_layers.empty()) {
+            add_kv(LLM_KV_PLE_LAYERS,        ple_layers);
+        }
         add_kv(LLM_KV_PLE_NGRAM_SIZE,        hparams.ple_ngram_size);
         add_kv(LLM_KV_PLE_HEADS_PER_NGRAM,   hparams.ple_heads_per_ngram);
         add_kv(LLM_KV_PLE_CONV_KERNEL,       hparams.ple_conv_kernel);

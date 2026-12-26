@@ -1,5 +1,11 @@
 #include "models.h"
 
+#include "llama-impl.h"
+#include "llama-kv-cache.h"
+
+#include <algorithm>
+#include <map>
+
 // LongCat Flash: a decoder layer holds two attention and two dense blocks, stored here as two layers.
 // The experts read the input of the first dense block, their output is added after the second one.
 
@@ -23,6 +29,40 @@ void llama_model_longcat_flash::load_arch_hparams(llama_model_loader & ml) {
         throw std::runtime_error("longcat-flash needs experts");
     }
 
+    // mscale and mscale_all_dim are equal, so the yarn magnitude cancels out
+    ml.get_key(LLM_KV_ROPE_SCALING_YARN_LOG_MUL, hparams.rope_yarn_log_mul, false);
+
+    // Flash Lite adds hashed embeddings of the last tokens to the token embedding
+    if (ml.get_key(LLM_KV_PLE_NGRAM_SIZE, hparams.ple_ngram_size, false) && hparams.ple_ngram_size > 0) {
+        ml.get_key(LLM_KV_PLE_HEADS_PER_NGRAM,        hparams.ple_heads_per_ngram);
+        ml.get_key(LLM_KV_PLE_EOS_TOKEN_ID,           hparams.ple_eos_token_id);
+        ml.get_key(LLM_KV_EMBEDDING_LENGTH_PER_LAYER, hparams.ple_head_dim);
+
+        if (hparams.ple_ngram_size < 2 || hparams.ple_ngram_size > LLAMA_MAX_PLE_NGRAM) {
+            throw std::runtime_error(format("n-gram size %u is out of range", hparams.ple_ngram_size));
+        }
+        const uint64_t n_heads = uint64_t(hparams.ple_ngram_size - 1) * hparams.ple_heads_per_ngram;
+        if (n_heads == 0 || n_heads > LLAMA_MAX_PLE_HEADS || hparams.ple_head_dim == 0) {
+            throw std::runtime_error("invalid n-gram embedding tables");
+        }
+        hparams.ple_n_heads = uint32_t(n_heads);
+
+        std::vector<uint64_t> offsets;
+        std::vector<uint64_t> sizes;
+        ml.get_arr(LLM_KV_PLE_HEAD_OFFSETS,     offsets);
+        ml.get_arr(LLM_KV_PLE_HEAD_VOCAB_SIZES, sizes);
+        if (offsets.size() != n_heads || sizes.size() != n_heads) {
+            throw std::runtime_error("the n-gram embedding tables do not match the number of heads");
+        }
+        for (size_t h = 0; h < n_heads; ++h) {
+            if (sizes[h] == 0 || offsets[h] > INT32_MAX || sizes[h] > INT32_MAX - offsets[h]) {
+                throw std::runtime_error(format("n-gram embedding table %zu does not fit the int32 row index", h));
+            }
+            hparams.ple_head_offsets[h]     = uint32_t(offsets[h]);
+            hparams.ple_head_vocab_sizes[h] = uint32_t(sizes[h]);
+        }
+    }
+
     type = LLM_TYPE_UNKNOWN;
 }
 
@@ -39,6 +79,15 @@ void llama_model_longcat_flash::load_arch_tensors(llama_model_loader &) {
     GGML_ASSERT(n_nope >= 1);
 
     tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0);
+
+    if (hparams.ple_n_heads > 0) {
+        int64_t n_rows = 0;
+        for (uint32_t h = 0; h < hparams.ple_n_heads; ++h) {
+            n_rows = std::max(n_rows, int64_t(hparams.ple_head_offsets[h]) + hparams.ple_head_vocab_sizes[h]);
+        }
+        per_layer_tok_embd   = create_tensor(tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight"), {hparams.ple_head_dim, n_rows}, TENSOR_READ_LAZY);
+        per_layer_model_proj = create_tensor(tn(LLM_TENSOR_PER_LAYER_MODEL_PROJ, "weight", 0), {int64_t(hparams.ple_head_dim) * hparams.ple_n_heads, n_embd}, 0);
+    }
 
     output_norm = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0);
     output      = create_tensor(tn(LLM_TENSOR_OUTPUT,      "weight"), {n_embd, n_vocab}, 0);
@@ -73,6 +122,90 @@ void llama_model_longcat_flash::load_arch_tensors(llama_model_loader &) {
             layer.ffn_up_exps   = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS,   "weight", i), {n_embd, n_ff_exp, n_expert}, 0);
         }
     }
+}
+
+// rows of the hashed embeddings of each token and the tokens before it
+class llm_graph_input_longcat_ngram : public llm_graph_input_i {
+public:
+    llm_graph_input_longcat_ngram(const llama_model & model, const llama_kv_cache_context * mctx) : model(model), mctx(mctx) {}
+    virtual ~llm_graph_input_longcat_ngram() = default;
+
+    void set_input(const llama_ubatch * ubatch) override;
+
+    bool can_reuse(const llm_graph_params & params) override {
+        mctx = static_cast<const llama_kv_cache_context *>(params.mctx);
+        return params.ubatch.token && rows->ne[0] == (int64_t) model.hparams.ple_n_heads * params.ubatch.n_tokens;
+    }
+
+    ggml_tensor * rows = nullptr; // I32 [ple_n_heads * n_tokens]
+
+    const llama_model & model;
+    const llama_kv_cache_context * mctx;
+};
+
+void llm_graph_input_longcat_ngram::set_input(const llama_ubatch * ubatch) {
+    const auto & hparams = model.hparams;
+
+    const int64_t  n_tokens = ubatch->n_tokens;
+    const int64_t  n_gram   = hparams.ple_ngram_size;
+    const int64_t  n_prev   = n_gram - 1;
+    const int64_t  n_heads  = hparams.ple_n_heads;
+    const int64_t  per_gram = hparams.ple_heads_per_ngram;
+    const uint64_t n_vocab  = model.vocab.n_tokens();
+    const auto     eos      = (llama_token) hparams.ple_eos_token_id;
+
+    GGML_ASSERT(ubatch->token);
+    for (int64_t i = 0; i < n_tokens; ++i) {
+        GGML_ASSERT(ubatch->n_seq_id[i] == 1 && "n-gram embeddings do not support tokens shared by multiple sequences");
+    }
+
+    // the tokens before each token, oldest first
+    std::vector<llama_token> prev;
+    if (mctx) {
+        mctx->get_prev_tokens(*ubatch, n_prev, prev);
+    } else {
+        prev.assign(n_tokens*n_prev, LLAMA_TOKEN_NULL);
+        std::map<llama_seq_id, std::vector<llama_token>> hist;
+        for (int64_t i = 0; i < n_tokens; ++i) {
+            auto & h = hist[ubatch->seq_id[i][0]];
+            std::copy(h.begin(), h.end(), prev.begin() + i*n_prev + (n_prev - (int64_t) h.size()));
+            h.push_back(ubatch->token[i]);
+            if ((int64_t) h.size() > n_prev) {
+                h.erase(h.begin());
+            }
+        }
+    }
+
+    std::vector<int32_t> idx(n_heads * n_tokens);
+    for (int64_t i = 0; i < n_tokens; ++i) {
+        // an end-of-text token and everything before it, or a missing token, count as 0
+        std::array<uint64_t, LLAMA_MAX_PLE_NGRAM> ctx = {};
+        ctx[0] = (uint64_t) ubatch->token[i];
+        for (int64_t s = 1; s < n_gram; ++s) {
+            const llama_token t = prev[i*n_prev + (n_prev - s)];
+            if (t < 0 || t == eos) {
+                break;
+            }
+            ctx[s] = (uint64_t) t;
+        }
+
+        for (int64_t h = 0; h < n_heads; ++h) {
+            // the last n tokens as the digits of a number in base n_vocab, modulo the size of the table
+            const uint64_t size = hparams.ple_head_vocab_sizes[h];
+            const int64_t  n    = 2 + h / per_gram;
+            uint64_t sum = 0;
+            for (int64_t s = n - 1; s >= 0; --s) {
+                sum = (sum * n_vocab + ctx[s]) % size;
+            }
+            idx[i*n_heads + h] = (int32_t) (sum + hparams.ple_head_offsets[h]);
+        }
+    }
+
+    if (model.can_prefetch.count(model.per_layer_tok_embd)) {
+        llama_prefetch_rows(model.per_layer_tok_embd, idx.data(), idx.size());
+    }
+
+    ggml_backend_tensor_set(rows, idx.data(), 0, idx.size()*ggml_element_size(rows));
 }
 
 std::unique_ptr<llm_graph_context> llama_model_longcat_flash::build_arch_graph(const llm_graph_params & params) const {
@@ -133,6 +266,24 @@ llama_model_longcat_flash::graph::graph(const llama_model & model, const llm_gra
     ggml_tensor * inp_pos     = build_inp_pos();
     auto        * inp_attn    = build_attn_inp_k();
     ggml_tensor * inp_out_ids = build_inp_out_ids();
+
+    if (hparams.ple_n_heads > 0 && ubatch.token) {
+        const int64_t n_heads = hparams.ple_n_heads;
+
+        auto inp = std::make_unique<llm_graph_input_longcat_ngram>(model, inp_attn->mctx);
+        inp->rows = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_heads * n_tokens);
+        ggml_set_input(inp->rows);
+
+        ggml_tensor * ngram = ggml_get_rows(ctx0, model.per_layer_tok_embd, inp->rows);
+        res->add_input(std::move(inp));
+
+        ngram = ggml_reshape_2d(ctx0, ngram, hparams.ple_head_dim * n_heads, n_tokens);
+        ngram = build_lora_mm(model.per_layer_model_proj, ngram);
+        cb(ngram, "ngram_embd", -1);
+
+        inpL = ggml_scale(ctx0, ggml_add(ctx0, inpL, ngram), 1.0f / float(1 + n_heads));
+        cb(inpL, "inp_ngram", -1);
+    }
 
     // the output of the experts, from an even layer to the end of the next one
     ggml_tensor * shortcut = nullptr;

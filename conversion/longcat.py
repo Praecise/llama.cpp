@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 from .base import ModelBase, TextModel, gguf
 
 
-@ModelBase.register("LongcatFlashForCausalLM")
+@ModelBase.register("LongcatFlashForCausalLM", "LongcatFlashNgramForCausalLM")
 @ModelBase.example("meituan-longcat/LongCat-Flash-Chat")
 class LongcatFlashModel(TextModel):
     """A decoder layer with two attention and two dense blocks, written as two layers."""
@@ -43,6 +43,7 @@ class LongcatFlashModel(TextModel):
         self.block_count = 2 * self.hparams["num_layers"]
         self.tensor_map = gguf.get_tensor_name_map(self.model_arch, self.block_count)
         self._experts: dict[tuple[int, str], dict[int, Tensor]] = {}
+        self._ngram: dict[str, dict[int, Tensor]] = {"embedders": {}, "post_projs": {}}
 
     def set_vocab(self):
         self._set_vocab_gpt2()
@@ -76,6 +77,27 @@ class LongcatFlashModel(TextModel):
         w.add_expert_weights_scale(hp["routed_scaling_factor"])
         w.add_expert_zero_count(n_zero)
 
+        if (mscale := self.rope_parameters.get("mscale_all_dim")) is not None:
+            if mscale != self.rope_parameters.get("mscale"):
+                raise ValueError("LongCat Flash needs equal mscale and mscale_all_dim")
+            w.add_rope_scaling_yarn_log_mul(mscale)
+
+        if n_heads := self._ngram_heads():
+            sizes = self._ngram_sizes()
+            w.add_ple_ngram_size(hp["emb_neighbor_num"])
+            w.add_ple_heads_per_ngram(hp["emb_split_num"])
+            w.add_ple_eos_token_id(hp["eos_token_id"])
+            w.add_ple_head_vocab_sizes(sizes)
+            w.add_ple_head_offsets([sum(sizes[:i]) for i in range(n_heads)])
+            w.add_embedding_length_per_layer_input(hp["hidden_size"] // n_heads)
+
+    def _ngram_heads(self) -> int:
+        return self.hparams.get("emb_split_num", 0) * (self.hparams.get("emb_neighbor_num", 1) - 1)
+
+    def _ngram_sizes(self) -> list[int]:
+        base = int(self.hparams["ngram_vocab_size_ratio"] * self.hparams["vocab_size"])
+        return [base + 2 * i + 1 for i in range(self._ngram_heads())]
+
     @classmethod
     def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
         # the prediction head is left out
@@ -84,6 +106,21 @@ class LongcatFlashModel(TextModel):
         return super().filter_tensors(item)
 
     def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        n = re.fullmatch(r"model\.ngram_embeddings\.(embedders|post_projs)\.(\d+)\.weight", name)
+        if n is not None:
+            found = self._ngram[n.group(1)]
+            found[int(n.group(2))] = data_torch
+            if len(found) == self._ngram_heads():
+                parts = [found[i] for i in range(len(found))]
+                found.clear()
+                if n.group(1) == "embedders":
+                    if [p.shape[0] for p in parts] != self._ngram_sizes():
+                        raise ValueError("unexpected sizes of the n-gram embedding tables")
+                    yield self.format_tensor_name(gguf.MODEL_TENSOR.PER_LAYER_TOKEN_EMBD), torch.cat(parts, dim=0)
+                else:
+                    yield self.format_tensor_name(gguf.MODEL_TENSOR.PER_LAYER_MODEL_PROJ), torch.cat(parts, dim=1)
+            return
+
         m = re.fullmatch(r"model\.layers\.(\d+)\.(.+)", name)
         if m is None:
             yield from super().modify_tensors(data_torch, name, bid)
@@ -135,3 +172,5 @@ class LongcatFlashModel(TextModel):
         super().prepare_tensors()
         if self._experts:
             raise ValueError(f"Unprocessed experts: {sorted(self._experts)}")
+        if any(self._ngram.values()):
+            raise ValueError("Unprocessed n-gram embeddings")
