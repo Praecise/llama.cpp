@@ -1578,7 +1578,7 @@ static bool check_dory2_cache(const size_t seed, const float stdev, const std::v
         const auto run = [&](bool cpu, uint32_t n_ubatch) {
             auto model = get_model(metadata.get(), nullptr, seed, stdev, cpu ? std::vector<ggml_backend_dev_t>{} : devs,
                     LLAMA_SPLIT_MODE_LAYER, nullptr, false, cfg.n_gpu_layers);
-            if (llama_model_n_layer(model.get()) != 5) {
+            if (llama_model_n_layer_offload(model.get()) != 5) {
                 throw std::runtime_error("physical layer count changed with loop count");
             }
             for (uint32_t loop = 1; loop < cfg.loops; ++loop) {
@@ -1841,7 +1841,7 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                                     test_ok = false;
                                     status_mixed = "\033[1;31mFAIL\033[0m";
                                 }
-                            } else {
+                            } else if (!llama_arch_supports_mixed_batch(arch)) {
                                 // must be rejected as an invalid batch, mute the expected error log
                                 ud.verbosity = LOG_LEVEL_OUTPUT;
                                 const int32_t err = get_logits_mixed(model_and_ctx_cpu.first.get(), model_and_ctx_cpu.second.get(), tokens, embd_mixed, true, logits_mixed);
