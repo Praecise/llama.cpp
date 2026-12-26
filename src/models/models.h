@@ -31,6 +31,27 @@ struct llm_build_mamba_base : public llm_graph_context {
 
 };
 
+class llm_graph_input_la;
+
+// lightning attention: linear attention with a fixed decay per head
+struct llm_build_lightning_base : public llm_graph_context {
+    llm_build_lightning_base(const llm_graph_params & params);
+
+    virtual ~llm_build_lightning_base() = default;
+
+    llm_graph_input_la * build_inp_la();
+
+    // q, k, v: [head_dim, n_head, n_seq_tokens, n_seqs]; stores the new state, returns [head_dim*n_head, n_seq_tokens, 1, n_seqs]
+    ggml_tensor * build_lightning_attn(
+            llm_graph_input_rs * inp_rs,
+            llm_graph_input_la * la,
+            ggml_tensor *        Qcur,
+            ggml_tensor *        Kcur,
+            ggml_tensor *        Vcur,
+            float                slope_scale,
+            int                  il);
+};
+
 struct llm_build_delta_net_base : public llm_graph_context {
     llm_build_delta_net_base(const llm_graph_params & params);
 
@@ -184,7 +205,7 @@ struct llama_model_dory2 : public llama_model_base {
     };
 
     uint32_t n_input = 0, n_recurrent = 0, n_output = 0, n_loops = 0;
-    uint32_t n_cond = 0, max_loops = 0, adapter_rank = 0;
+    uint32_t n_cond = 0, max_loops = 0, adapter_rank = 0, n_householder = 1;
     bool input_mixing = false;
     std::string pattern;
     std::vector<uint32_t> physical;
@@ -3070,13 +3091,51 @@ struct llama_model_apertus : public llama_model_base {
     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
 };
 
+struct llama_model_bailingmoe25 : public llama_model_base {
+    llama_model_bailingmoe25(const struct llama_model_params & params) : llama_model_base(params) {}
+    void load_arch_hparams(llama_model_loader & ml) override;
+    void load_arch_tensors(llama_model_loader & ml) override;
+    uint32_t graph_nodes_per_tensor() const override { return 32; }
+
+    // the linear layers rotate the two halves of a head, the full attention layers rotate adjacent pairs
+    llama_rope_params get_rope_params(const llama_cparams & cparams, int il) const override;
+
+    struct graph : public llm_build_lightning_base {
+        const llama_model & model;
+
+        graph(const llama_model & model, const llm_graph_params & params);
+
+        ggml_tensor * build_linear_layer(llm_graph_input_rs * inp, llm_graph_input_la * la, ggml_tensor * inp_pos, ggml_tensor * cur, int il);
+        ggml_tensor * build_mla_layer(llm_graph_input_attn_k * inp, ggml_tensor * inp_pos, ggml_tensor * cur, int il);
+    };
+
+    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+};
+
+struct llama_model_olmo_hybrid : public llama_model_base {
+    llama_model_olmo_hybrid(const struct llama_model_params & params) : llama_model_base(params) {}
+    void load_arch_hparams(llama_model_loader & ml) override;
+    void load_arch_tensors(llama_model_loader & ml) override;
+    uint32_t graph_nodes_per_tensor() const override { return 32; }
+
+    struct graph : public llm_build_delta_net_base {
+        const llama_model & model;
+
+        graph(const llama_model & model, const llm_graph_params & params);
+
+        ggml_tensor * build_linear_layer(llm_graph_input_rs * inp, ggml_tensor * cur, int il);
+    };
+
+    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+};
+
 struct llama_model_minimax_01 : public llama_model_base {
     llama_model_minimax_01(const struct llama_model_params & params) : llama_model_base(params) {}
     void load_arch_hparams(llama_model_loader & ml) override;
     void load_arch_tensors(llama_model_loader & ml) override;
     uint32_t graph_nodes_per_tensor() const override { return 32; }
 
-    struct graph : public llm_graph_context {
+    struct graph : public llm_build_lightning_base {
         graph(const llm_graph_params & params);
     };
 

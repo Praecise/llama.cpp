@@ -84,6 +84,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
     { LLM_ARCH_DBRX,             "dbrx"             },
     { LLM_ARCH_OLMO,             "olmo"             },
     { LLM_ARCH_OLMO2,            "olmo2"            },
+    { LLM_ARCH_OLMO_HYBRID,      "olmo-hybrid"      },
     { LLM_ARCH_OLMOE,            "olmoe"            },
     { LLM_ARCH_MUSE_GLIMMER,     "muse-glimmer"     },
     { LLM_ARCH_MUSE_SPARK,       "muse-spark"       },
@@ -128,6 +129,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
     { LLM_ARCH_PLM,              "plm"              },
     { LLM_ARCH_BAILINGMOE,       "bailingmoe"       },
     { LLM_ARCH_BAILINGMOE2,      "bailingmoe2"      },
+    { LLM_ARCH_BAILINGMOE25,     "bailingmoe2.5"    },
     { LLM_ARCH_BAILINGMOE3,      "bailingmoe3"      },
     { LLM_ARCH_DOTS1,            "dots1"            },
     { LLM_ARCH_DOTS3NOTE,        "dots3note"        },
@@ -1636,6 +1638,8 @@ bool llm_arch_is_recurrent(const llm_arch & arch) {
 
 bool llm_arch_is_hybrid(const llm_arch & arch) {
     switch (arch) {
+        case LLM_ARCH_BAILINGMOE25:
+        case LLM_ARCH_OLMO_HYBRID:
         case LLM_ARCH_DORY2:
         case LLM_ARCH_JAMBA:
         case LLM_ARCH_FALCON_H1:
@@ -1736,6 +1740,8 @@ bool llm_arch_supports_mixed_batch(const llm_arch & arch) {
 
 bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
     switch (arch) {
+        case LLM_ARCH_BAILINGMOE25:
+        case LLM_ARCH_OLMO_HYBRID:
         case LLM_ARCH_DORY2:
         case LLM_ARCH_QUARK:  // the value residual mixes all KV heads of layer 0 into the values of every layer
         case LLM_ARCH_APERTUS:

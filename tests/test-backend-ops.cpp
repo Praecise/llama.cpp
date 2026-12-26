@@ -16885,6 +16885,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     // Three recurrent updates per token, with the Dory head count and state dimensions.
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 96, 32, 3, 1, 1, false, false, false, false, false, false, -20.0f, 64));
 
+    // Keys narrower than values.
+    for (int64_t n_seq_tokens : { 1, 3, 65 }) {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 30, 192, n_seq_tokens, 1, 1, false, false, false, false, false, false, -20.0f, 96));
+    }
+    test_cases.emplace_back(new test_gated_delta_net_replay(4, 192, 4, 2, 1, false, 4, true, 96));
+
     // Shapes without a device kernel must be rejected by supports_op.
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 4, 32, 3, 1, 1, false, true, false, false, false, false, -20.0f, 64));
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 4, 64, 3, 1, 1, false, false, false, false, false, false, -20.0f, 32));

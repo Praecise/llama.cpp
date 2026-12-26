@@ -306,6 +306,10 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
             return new llama_model_bailingmoe2(params);
         case LLM_ARCH_LLADA2:
             return new llama_model_llada2(params);
+        case LLM_ARCH_BAILINGMOE25:
+            return new llama_model_bailingmoe25(params);
+        case LLM_ARCH_OLMO_HYBRID:
+            return new llama_model_olmo_hybrid(params);
         case LLM_ARCH_BAILINGMOE3:
             return new llama_model_bailingmoe3(params);
         case LLM_ARCH_SEED_OSS:
@@ -4074,6 +4078,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_LIMITE:
         case LLM_ARCH_TINY_VOCA:
         case LLM_ARCH_ERGO:
+        case LLM_ARCH_BAILINGMOE25:
             return LLAMA_ROPE_TYPE_NORM;
         case LLM_ARCH_BAILINGMOE3:
             // VL files carry mrope sections; text-only files keep NORM rope
@@ -4110,6 +4115,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_LLADA_MOE:
         case LLM_ARCH_RND1:
         case LLM_ARCH_RICURSIVE:
+        case LLM_ARCH_OLMO_HYBRID:
         case LLM_ARCH_OLMO2:
         case LLM_ARCH_OLMOE:
         case LLM_ARCH_PHI2:

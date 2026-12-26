@@ -20,7 +20,7 @@ void llama_model_dory2::load_arch_hparams(llama_model_loader & ml) {
     ml.get_key(LLM_KV_SSM_STATE_SIZE, hparams.ssm_d_state);
     ml.get_key(LLM_KV_SSM_TIME_STEP_RANK, hparams.ssm_dt_rank);
     ml.get_key(LLM_KV_SSM_GROUP_COUNT, hparams.ssm_n_group);
-    ml.get_key(LLM_KV_SSM_HOUSEHOLDER_COUNT, hparams.ssm_n_householder);
+    ml.get_key(LLM_KV_SSM_HOUSEHOLDER_COUNT, n_householder);
     std::string cache_mode;
     ml.get_key(LLM_KV_RECURRENT_KV_CACHE_MODE, cache_mode);
     if (cache_mode != "per_loop" && cache_mode != "last_loop") {
@@ -42,7 +42,7 @@ void llama_model_dory2::load_arch_hparams(llama_model_loader & ml) {
     const uint32_t hk = hparams.ssm_n_group;
     const uint32_t sk = hparams.ssm_d_state;
     const uint32_t inner = hparams.ssm_d_inner;
-    const uint32_t m = hparams.ssm_n_householder;
+    const uint32_t m = n_householder;
     if (!nh || !nk || nh % nk || !nf || !hparams.n_embd_head_k() ||
             hparams.n_embd_head_k() != hparams.n_embd_head_v() || !hv || !hk || hv % hk ||
             !inner || inner % hv || !sk || !m || m > 16 || hparams.ssm_d_conv < 2 ||
@@ -54,6 +54,7 @@ void llama_model_dory2::load_arch_hparams(llama_model_loader & ml) {
             uint64_t(sk)*inner > std::numeric_limits<uint32_t>::max()) {
         throw std::runtime_error("Dory 2.0 recurrent state dimensions overflow");
     }
+    hparams.n_embd_r_impl = (hparams.ssm_d_conv - 1)*conv_dim;
 
     for (uint32_t i = 0; i < n_input; ++i) {
         physical.push_back(i);
@@ -109,7 +110,7 @@ void llama_model_dory2::load_arch_tensors(llama_model_loader &) {
     const int64_t hv = hparams.ssm_dt_rank;
     const int64_t key_dim = int64_t(hparams.ssm_n_group)*hparams.ssm_d_state;
     const int64_t value_dim = hparams.ssm_d_inner;
-    const int64_t m = hparams.ssm_n_householder;
+    const int64_t m = n_householder;
     const int64_t conv_dim = m*value_dim + (m + 1)*key_dim;
     cond.resize(n_layer);
     std::vector<int> first(pattern.size(), -1);
@@ -269,7 +270,7 @@ ggml_tensor * llama_model_dory2::graph::build_gdp(llm_graph_input_rs * inp, ggml
     const int64_t hk = hparams.ssm_n_group;
     const int64_t hv = hparams.ssm_dt_rank;
     const int64_t sv = hparams.ssm_d_inner / hv;
-    const int64_t m = hparams.ssm_n_householder;
+    const int64_t m = model.n_householder;
     const int64_t nt = ubatch.n_seq_tokens;
     const int64_t ns = ubatch.n_seqs;
     const int64_t kd = sk*hk;

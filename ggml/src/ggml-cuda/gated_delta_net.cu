@@ -303,14 +303,23 @@ static void launch_gated_delta_net(
 
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
     if (S_k != S_v) {
-        GGML_ASSERT(S_k == 64 && S_v == 32 && !KDA);
         if constexpr (!KDA) {
-            ggml_cuda_kernel_launch(gated_delta_net_cuda<64, 32, false, keep_rs_t, replay>, launch_params,
-                q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, H,
-                n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
-                sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, state_slot_stride, K, rep);
+            if (S_k == 64 && S_v == 32) {
+                ggml_cuda_kernel_launch(gated_delta_net_cuda<64, 32, false, keep_rs_t, replay>, launch_params,
+                    q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, H,
+                    n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
+                    sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, state_slot_stride, K, rep);
+                return;
+            }
+            if (S_k == 96 && S_v == 192) {
+                ggml_cuda_kernel_launch(gated_delta_net_cuda<96, 192, false, keep_rs_t, replay>, launch_params,
+                    q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, H,
+                    n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
+                    sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, state_slot_stride, K, rep);
+                return;
+            }
         }
-        return;
+        GGML_ABORT("unsupported key and value sizes");
     }
     switch (S_v) {
         case 16:
