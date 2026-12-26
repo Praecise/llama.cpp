@@ -367,7 +367,7 @@ llama_context::llama_context(
         const char * LLAMA_KV_ROWS_DISABLE = getenv("LLAMA_KV_ROWS_DISABLE");
         if (!LLAMA_KV_ROWS_DISABLE) {
             // inkling builds its attention over the whole cache with a banded bias, not over row lists
-            cparams.auto_fkvr = cparams.kv_unified && model.arch != LLM_ARCH_INKLING;
+            cparams.auto_fkvr = cparams.kv_unified && model.arch != LLM_ARCH_INKLING && model.arch != LLM_ARCH_NEMOCHONK;
         } else {
             LLAMA_LOG_INFO("%s: LLAMA_KV_ROWS_DISABLE set, disabling kv_rows\n", __func__);
             cparams.auto_fkvr = false;
