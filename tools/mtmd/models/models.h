@@ -1097,6 +1097,11 @@ struct mtmd_graph_exaone4_5 : mtmd_graph {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_granite_docling : mtmd_graph {
+    mtmd_graph_granite_docling(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
 struct mtmd_graph_granite4_vision : mtmd_graph {
     mtmd_graph_granite4_vision(mtmd_subcontext * ctx, const mtmd_image_f32 & img)
         : mtmd_graph(ctx, img),

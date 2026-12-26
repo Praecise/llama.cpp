@@ -451,6 +451,22 @@ struct mtmd_model_loader {
                         get_u32(KEY_PREPROC_IMAGE_SIZE, hparams.image_longest_edge, false);
                         hparams.set_limit_image_tokens();
                     } break;
+                case PROJECTOR_TYPE_GRANITE_DOCLING:
+                    {
+                        hparams.image_pad_rf = PAD_NONE;
+                        get_u32(KEY_PROJ_SCALE_FACTOR, hparams.n_merge);
+                        get_u32(KEY_PREPROC_MIN_TILES, hparams.preproc_min_tiles);
+                        get_u32(KEY_PREPROC_MAX_TILES, hparams.preproc_max_tiles);
+                        get_u32(KEY_PREPROC_DENSE_MAX_TILES,  hparams.preproc_dense_max_tiles,  false);
+                        get_f32(KEY_PREPROC_DENSE_MAX_SCALE,  hparams.preproc_dense_max_scale,  false);
+                        get_f32(KEY_PREPROC_DENSE_MIN_ASPECT, hparams.preproc_dense_min_aspect, false);
+                        get_f32(KEY_PREPROC_DENSE_MAX_ASPECT, hparams.preproc_dense_max_aspect, false);
+                        const int max_tiles = std::max(hparams.preproc_max_tiles, hparams.preproc_dense_max_tiles);
+                        if (hparams.preproc_min_tiles < 1 || hparams.preproc_max_tiles < hparams.preproc_min_tiles || max_tiles > 256) {
+                            throw std::runtime_error(mtmd_format("%s: invalid tile limits (%d, %d, %d)\n", __func__,
+                                hparams.preproc_min_tiles, hparams.preproc_max_tiles, hparams.preproc_dense_max_tiles));
+                        }
+                    } break;
                 case PROJECTOR_TYPE_COHERE2V:
                     {
                         hparams.image_pad_rf = PAD_NONE;
@@ -2556,6 +2572,18 @@ struct mtmd_model_loader {
             case PROJECTOR_TYPE_IDEFICS3:
                 {
                     model.mm_fc_w = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                } break;
+            case PROJECTOR_TYPE_GRANITE_DOCLING:
+                {
+                    model.mm_input_norm_w = get_tensor(TN_MM_INP_NORM);
+                    model.mm_input_norm_b = get_tensor(TN_MM_INP_NORM_B);
+                    model.mm_fc_w         = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                    model.mm_pos_embd     = get_tensor(mtmd_format(TN_MM_POS_EMBD,  "weight"));
+                    model.mm_norm_mid_w   = get_tensor(mtmd_format(TN_MM_MID_NORM,  "weight"));
+                    model.mm_norm_mid_b   = get_tensor(mtmd_format(TN_MM_MID_NORM,  "bias"));
+                    model.mm_2_w          = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
+                    model.mm_post_norm_w  = get_tensor(mtmd_format(TN_MM_POST_NORM, "weight"));
+                    model.mm_post_norm_b  = get_tensor(mtmd_format(TN_MM_POST_NORM, "bias"));
                 } break;
             case PROJECTOR_TYPE_COHERE2V:
                 {
@@ -5219,6 +5247,7 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
         case PROJECTOR_TYPE_GEMMA4V:
         case PROJECTOR_TYPE_GEMMA4UV:
         case PROJECTOR_TYPE_IDEFICS3:
+        case PROJECTOR_TYPE_GRANITE_DOCLING:
         case PROJECTOR_TYPE_COHERE2V:
         case PROJECTOR_TYPE_INTERNVL:
         case PROJECTOR_TYPE_NEMOTRON_V2_VL:
@@ -5659,6 +5688,9 @@ int mtmd_model::n_mmproj_embd() const {
             return qf_proj_blocks[0].qf_proj_linear_w->ne[1];
         case PROJECTOR_TYPE_GRANITE4_VISION:
             return qf_proj_blocks.size() * hparams.projection_dim;
+        case PROJECTOR_TYPE_GRANITE_DOCLING:
+            // main embedding + deepstack
+            return mm_2_w->ne[1] * (1 + n_deepstack_layers);
         case PROJECTOR_TYPE_GLM4V:
         case PROJECTOR_TYPE_GLM5V:
             return mm_ffn_down_w->ne[1];

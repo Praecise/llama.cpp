@@ -1602,6 +1602,97 @@ mtmd_image_preprocessor_llava_uhd::slice_instructions mtmd_image_preprocessor_co
 }
 
 //
+// mtmd_image_preprocessor_granite_docling
+//
+
+mtmd_image_preproc_out mtmd_image_preprocessor_granite_docling::preprocess(const mtmd_image_u8 & img) const {
+    const auto inst = get_slice_instructions(img.get_size());
+    auto sliced = slice_image(img, inst);
+
+    mtmd_image_preproc_out output;
+    if (sliced.slices.empty()) {
+        // a single tile has its own prompt layout, it is not a thumbnail
+        output.append(hparams, sliced.overview, true);
+        return output;
+    }
+    output.append(hparams, sliced.slices, true);
+    output.append_overview(hparams, sliced.overview, true);
+    output.grid_x = inst.grid_size.width;
+    output.grid_y = inst.grid_size.height;
+    return output;
+}
+
+mtmd_image_size mtmd_image_preprocessor_granite_docling::get_grid(const mtmd_image_size & original_size, int max_tiles) const {
+    // the vocabulary has <row_i_col_j> markers up to 16x16
+    const int    max_side = std::min(max_tiles, 16);
+    const double tile     = hparams.image_size;
+    const double aspect   = (double) original_size.width / original_size.height;
+    const double area     = (double) original_size.width * original_size.height;
+
+    double          best_diff = std::numeric_limits<double>::max();
+    mtmd_image_size best      = { 1, 1 };
+
+    // grids are visited by tile count, then by width, same order as HF for ties
+    for (int n = hparams.preproc_min_tiles; n <= max_tiles; n++) {
+        for (int w = 1; w <= max_side; w++) {
+            if (n % w != 0 || n / w > max_side) {
+                continue;
+            }
+            const int    h    = n / w;
+            const double diff = std::abs(aspect - (double) w / h);
+            if (diff < best_diff) {
+                best_diff = diff;
+                best      = { w, h };
+            } else if (diff == best_diff && area > 0.5 * tile * tile * n) {
+                best = { w, h };
+            }
+        }
+    }
+    return best;
+}
+
+int mtmd_image_preprocessor_granite_docling::get_max_tiles(const mtmd_image_size & original_size) const {
+    const int   max_tiles  = hparams.preproc_max_tiles;
+    const int   dense      = hparams.preproc_dense_max_tiles;
+    const float max_scale  = hparams.preproc_dense_max_scale;
+    const float min_aspect = hparams.preproc_dense_min_aspect;
+    const float max_aspect = hparams.preproc_dense_max_aspect;
+
+    if (max_tiles <= 1 || dense <= 0 || (max_scale <= 0.0f && min_aspect <= 0.0f)) {
+        return max_tiles;
+    }
+    const double aspect = (double) original_size.width / original_size.height;
+    if ((min_aspect > 0.0f && aspect <= min_aspect) || (max_aspect > 0.0f && aspect > max_aspect)) {
+        return max_tiles;
+    }
+    if (max_scale > 0.0f) {
+        const mtmd_image_size grid = get_grid(original_size, max_tiles);
+        if ((double) grid.width * hparams.image_size / original_size.width >= max_scale) {
+            return max_tiles;
+        }
+    }
+    return dense;
+}
+
+mtmd_image_preprocessor_llava_uhd::slice_instructions mtmd_image_preprocessor_granite_docling::get_slice_instructions(const mtmd_image_size & original_size) const {
+    const int tile = hparams.image_size;
+    const mtmd_image_size grid = get_grid(original_size, get_max_tiles(original_size));
+
+    slice_instructions inst;
+    inst.overview_size = { tile, tile };
+    inst.refined_size  = { tile * grid.width, tile * grid.height };
+    inst.grid_size     = grid;
+    if (grid.width * grid.height > 1) {
+        for (int y = 0; y < grid.height; y++) {
+            for (int x = 0; x < grid.width; x++) {
+                inst.slices.push_back({ x * tile, y * tile, { tile, tile } });
+            }
+        }
+    }
+    return inst;
+}
+
+//
 // mtmd_image_preprocessor_internvl
 //
 

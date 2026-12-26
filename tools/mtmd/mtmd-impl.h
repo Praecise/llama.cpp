@@ -56,6 +56,10 @@
 #define KEY_IMAGE_MAX_PIXELS        "clip.vision.image_max_pixels"
 #define KEY_PREPROC_MIN_TILES       "clip.vision.preproc_min_tiles"
 #define KEY_PREPROC_MAX_TILES       "clip.vision.preproc_max_tiles"
+#define KEY_PREPROC_DENSE_MAX_TILES  "clip.vision.preproc_dense_max_tiles"
+#define KEY_PREPROC_DENSE_MAX_SCALE  "clip.vision.preproc_dense_max_scale"
+#define KEY_PREPROC_DENSE_MIN_ASPECT "clip.vision.preproc_dense_min_aspect"
+#define KEY_PREPROC_DENSE_MAX_ASPECT "clip.vision.preproc_dense_max_aspect"
 #define KEY_PREPROC_IMAGE_SIZE      "clip.vision.preproc_image_size"
 #define KEY_PREPROC_TILE_SIZE       "clip.vision.preproc_tile_size"
 #define KEY_PREPROC_MAX_PIXELS_TOLERANCE "clip.vision.preproc_max_pixels_tolerance"
@@ -173,6 +177,8 @@
 #define TN_MM_GATE         "mm.gate.%s"
 #define TN_MM_DOWN         "mm.down.%s"
 #define TN_MM_POST_NORM    "mm.post_norm.%s"
+#define TN_MM_MID_NORM     "mm.mid_norm.%s"         // granite docling
+#define TN_MM_POS_EMBD     "mm.position_embd.%s"    // granite docling
 #define TN_MVLM_PROJ_MLP   "mm.model.mlp.%d.%s"
 #define TN_MVLM_PROJ_BLOCK "mm.model.mb_block.%d.block.%d.%s"
 #define TN_MVLM_PROJ_PEG   "mm.model.peg.%d.%s"
@@ -638,6 +644,7 @@ enum projector_type {
     PROJECTOR_TYPE_MAGEVL,
     PROJECTOR_TYPE_MINIMAX_M3,
     PROJECTOR_TYPE_GRANITE4_VISION,
+    PROJECTOR_TYPE_GRANITE_DOCLING,
     PROJECTOR_TYPE_MIMO_AUDIO,
     PROJECTOR_TYPE_QWEN3TTS_SPKENC,
     PROJECTOR_TYPE_QWEN3TTS_GEN,
@@ -748,6 +755,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_MAGEVL,            "magevl"},
     { PROJECTOR_TYPE_MINIMAX_M3,        "minimax_m3"},
     { PROJECTOR_TYPE_GRANITE4_VISION,   "granite4_vision"},
+    { PROJECTOR_TYPE_GRANITE_DOCLING,   "granite_docling"},
     { PROJECTOR_TYPE_MIMO_AUDIO,        "mimo_audio"},
     { PROJECTOR_TYPE_PARAKEET,          "parakeet"},
     { PROJECTOR_TYPE_QWEN3TTS_SPKENC,   "qwen3tts_spkenc"},

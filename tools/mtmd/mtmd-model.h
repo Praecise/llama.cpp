@@ -97,6 +97,11 @@ struct mtmd_hparams {
     std::vector<mtmd_image_size> image_res_candidates;
     int32_t preproc_min_tiles = 0;
     int32_t preproc_max_tiles = 0;
+    // granite docling: more tiles for the pages that preproc_max_tiles would shrink too much
+    int32_t preproc_dense_max_tiles  = 0;
+    float   preproc_dense_max_scale  = 0.0f;
+    float   preproc_dense_min_aspect = 0.0f;
+    float   preproc_dense_max_aspect = 0.0f;
     int32_t max_slice_nums = 9; // llava-uhd slice cap; per-model, carried in the GGUF
     int32_t preproc_tile_size = 0; // local tile size (deepseek-ocr, lfm2)
     float preproc_max_pixels_tolerance = 1.0f;
@@ -1458,6 +1463,8 @@ struct mtmd_model {
     ggml_tensor * mm_norm_pre_w = nullptr;
     ggml_tensor * mm_norm_pre_b = nullptr;
     ggml_tensor * mm_norm_mid_w = nullptr;
+    ggml_tensor * mm_norm_mid_b = nullptr;
+    ggml_tensor * mm_pos_embd   = nullptr;
 
     // mimo-audio-tokenizer: post-transformer downsample + RVQ codebook
     // higgs-audio: depthwise downsample conv of the projector

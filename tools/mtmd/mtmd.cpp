@@ -1215,6 +1215,17 @@ struct mtmd_context {
                     img_end = "<end_of_image>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
+            case PROJECTOR_TYPE_GRANITE_DOCLING:
+                {
+                    // same tile markers as Idefics3, tiles first and then the thumbnail
+                    slice_tmpl         = MTMD_SLICE_TMPL_IDEFICS3;
+                    tok_ov_img_start   = {lookup_token("\n\n"), lookup_token("<fake_token_around_image>"), lookup_token("<global-img>")};
+                    tok_ov_img_end     = {lookup_token("<fake_token_around_image>")};
+                    tok_row_end        = {lookup_token("\n")};
+                    sli_img_start_tmpl = "<fake_token_around_image><row_%d_col_%d>";
+                    ov_img_first       = false;
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_granite_docling>(models.v.get());
+                } break;
             case PROJECTOR_TYPE_IDEFICS3:
                 {
                     // https://github.com/huggingface/transformers/blob/a42ba80fa520c784c8f11a973ca9034e5f859b79/src/transformers/models/idefics3/processing_idefics3.py#L192-L215
@@ -2147,6 +2158,12 @@ struct mtmd_tokenizer {
                     return 2;
                 }
 
+                // a page that fits one tile is laid out as a 1x1 grid without a thumbnail
+                const bool is_single_tile = ctx->proj_type_v() == PROJECTOR_TYPE_GRANITE_DOCLING;
+                if (is_single_tile) {
+                    add_text("<fake_token_around_image><row_1_col_1>", true);
+                }
+
                 if (ctx->proj_type_v() == PROJECTOR_TYPE_DEEPSEEK4V) {
                     // the text model perceives input in blocks of N tokens (N = COMPRESS_PAD_TO = 4, same as the CSA compress ratio)
                     // image need to be aligned to block size, while adding IMAGE_PAD embeddings to the beginning
@@ -2229,6 +2246,10 @@ struct mtmd_tokenizer {
                     nullptr, // audio tokens
                 };
                 cur.entries.emplace_back(std::move(chunk));
+
+                if (is_single_tile) {
+                    add_text(ctx->tok_row_end);
+                }
             }
 
             if (emit_img_markers && !ctx->img_end.empty()) {

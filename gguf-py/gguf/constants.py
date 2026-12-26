@@ -488,6 +488,10 @@ class Keys:
         IMAGE_MAX_PIXELS      = "clip.vision.image_max_pixels"
         PREPROC_MIN_TILES     = "clip.vision.preproc_min_tiles"
         PREPROC_MAX_TILES     = "clip.vision.preproc_max_tiles"
+        PREPROC_DENSE_MAX_TILES  = "clip.vision.preproc_dense_max_tiles"
+        PREPROC_DENSE_MAX_SCALE  = "clip.vision.preproc_dense_max_scale"
+        PREPROC_DENSE_MIN_ASPECT = "clip.vision.preproc_dense_min_aspect"
+        PREPROC_DENSE_MAX_ASPECT = "clip.vision.preproc_dense_max_aspect"
         PREPROC_IMAGE_SIZE    = "clip.vision.preproc_image_size"
         PREPROC_TILE_SIZE     = "clip.vision.preproc_tile_size"
         PREPROC_MAX_PIXELS_TOLERANCE = "clip.vision.preproc_max_pixels_tolerance"
@@ -1306,6 +1310,8 @@ class MODEL_TENSOR(IntEnum):
     V_POST_NORM          = auto()
     V_MM_PRE_NORM        = auto() # hunyuanvl
     V_MM_POST_NORM       = auto()
+    V_MM_MID_NORM        = auto() # granite docling
+    V_MM_POS_EMBD        = auto() # granite docling
     V_MM_INP_NORM        = auto()
     V_MM_INP_PROJ        = auto() # gemma3
     V_MM_SOFT_EMB_NORM   = auto() # gemma3
@@ -2396,6 +2402,8 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
     MODEL_TENSOR.V_PRE_NORM:                "v.pre_ln",
     MODEL_TENSOR.V_POST_NORM:               "v.post_ln",
     MODEL_TENSOR.V_MM_POST_NORM:            "mm.post_norm",
+    MODEL_TENSOR.V_MM_MID_NORM:             "mm.mid_norm",
+    MODEL_TENSOR.V_MM_POS_EMBD:             "mm.position_embd",
     MODEL_TENSOR.V_MM_INP_PROJ:             "mm.input_projection",
     MODEL_TENSOR.V_MM_INP_NORM:             "mm.input_norm",
     MODEL_TENSOR.V_MM_SOFT_EMB_NORM:        "mm.soft_emb_norm",         # gemma3n
@@ -2904,6 +2912,8 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
         MODEL_TENSOR.V_PRE_NORM,
         MODEL_TENSOR.V_POST_NORM,
         MODEL_TENSOR.V_MM_POST_NORM,
+        MODEL_TENSOR.V_MM_MID_NORM,
+        MODEL_TENSOR.V_MM_POS_EMBD,
         MODEL_TENSOR.V_MM_INP_PROJ,
         MODEL_TENSOR.V_MM_INP_NORM,
         MODEL_TENSOR.V_MM_SOFT_EMB_NORM,
@@ -8501,6 +8511,7 @@ class VisionProjectorType:
     MAGEVL         = "magevl"
     MIMO_AUDIO     = "mimo_audio"
     GRANITE4_VISION = "granite4_vision"
+    GRANITE_DOCLING = "granite_docling"
     MUSE_GLIMMER   = "muse-glimmer"
     MUSE_GLIMMER_1_5 = "muse-glimmer-1.5"
     COHERE2V       = "cohere2v"

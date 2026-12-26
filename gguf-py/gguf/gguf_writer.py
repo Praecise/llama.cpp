@@ -1655,6 +1655,12 @@ class GGUFWriter:
     def add_vision_preproc_max_tiles(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_MAX_TILES, value)
 
+    def add_vision_preproc_dense_tiles(self, max_tiles: int, max_scale: float, min_aspect: float, max_aspect: float) -> None:
+        self.add_uint32(Keys.ClipVision.PREPROC_DENSE_MAX_TILES, max_tiles)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MAX_SCALE, max_scale)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MIN_ASPECT, min_aspect)
+        self.add_float32(Keys.ClipVision.PREPROC_DENSE_MAX_ASPECT, max_aspect)
+
     def add_vision_preproc_min_tiles(self, value: int) -> None:
         self.add_uint32(Keys.ClipVision.PREPROC_MIN_TILES, value)
 

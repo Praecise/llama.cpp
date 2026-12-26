@@ -304,6 +304,18 @@ struct mtmd_image_preprocessor_cohere2v : mtmd_image_preprocessor_llava_uhd {
     slice_instructions get_slice_instructions(const mtmd_image_size & original_size) const override;
 };
 
+// stretch the page to the tile grid of the closest aspect ratio, add a thumbnail if there is more than 1 tile
+// ref: https://github.com/huggingface/transformers/blob/main/src/transformers/models/granite_docling/modular_granite_docling.py
+struct mtmd_image_preprocessor_granite_docling : mtmd_image_preprocessor_llava_uhd {
+    mtmd_image_preprocessor_granite_docling(const mtmd_model * model) : mtmd_image_preprocessor_llava_uhd(model) {}
+    mtmd_image_preproc_out preprocess(const mtmd_image_u8 & img) const override;
+    slice_instructions get_slice_instructions(const mtmd_image_size & original_size) const override;
+
+private:
+    mtmd_image_size get_grid(const mtmd_image_size & original_size, int max_tiles) const;
+    int get_max_tiles(const mtmd_image_size & original_size) const;
+};
+
 // DeepSeek-OCR (v1/v2) global view + optional local tile grid
 struct mtmd_image_preprocessor_deepseekocr : mtmd_image_preprocessor {
     mtmd_image_preprocessor_deepseekocr(const mtmd_model * model)
