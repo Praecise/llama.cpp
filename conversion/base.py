@@ -3673,6 +3673,10 @@ def get_model_architecture(hparams: dict[str, Any], model_type: ModelType) -> st
     if model_type == ModelType.TEXT and arch in ("NEOChatModel", "StepVLForConditionalGeneration", "Sarashina2VisionForCausalLM", "Exaone4_5_ForConditionalGeneration", "Step3p7ForConditionalGeneration", "KimiK3ForConditionalGeneration", "KimiK31ForConditionalGeneration", "Nemotron3_5TranscribeForConditionalGeneration", "HiggsAudio3Model"):
         return arch
 
+    # the vision_config names the plain Qwen2.5-VL encoder, but the projector after it is different
+    if model_type == ModelType.MMPROJ and arch == "HyperCLOVAXVisionV2ForConditionalGeneration":
+        return arch
+
     # if "architectures" is found in the sub-config, use that instead
     if model_type == ModelType.TEXT and text_config.get("architectures") is not None:
         arch = text_config["architectures"][0]

@@ -181,6 +181,11 @@ class HyperCLOVAXModel(GraniteModel):
     """Granite with a norm on each sub-layer output"""
     model_arch = gguf.MODEL_ARCH.GRANITE
 
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        return super().filter_tensors((name.removeprefix("model.language_model."), gen))
+
     def set_gguf_parameters(self):
         # the logits are multiplied by this value, Granite divides by it
         self.hparams["logits_scaling"] = 1.0 / self.hparams.get("logits_scaling", 1.0)
