@@ -1215,6 +1215,11 @@ struct mtmd_context {
                     img_end = "<end_of_image>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
+            case PROJECTOR_TYPE_MOLMO2:
+                {
+                    // the start, end and column tokens are part of the image embeddings
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_molmo2>(models.v.get());
+                } break;
             case PROJECTOR_TYPE_GOT_OCR2:
                 {
                     // <img> (image embeddings) </img>\n
@@ -4927,6 +4932,7 @@ bool mtmd_decode_use_non_causal(const mtmd_context * ctx, const mtmd_input_chunk
         case PROJECTOR_TYPE_GEMMA3:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_DEEPSEEK4V:
+        case PROJECTOR_TYPE_MOLMO2:
             return true;
         default:
             return false;

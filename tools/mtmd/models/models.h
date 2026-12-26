@@ -1108,6 +1108,22 @@ struct mtmd_graph_granite_docling : mtmd_graph {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_molmo2 : mtmd_graph {
+    mtmd_graph_molmo2(mtmd_subcontext * ctx, const mtmd_image_f32 & img)
+        : mtmd_graph(ctx, img),
+          anyres(img.anyres),
+          n_tiles(img.ny() / img.nx()),
+          tile_side(img.nx() / patch_size) {}
+
+    ggml_cgraph * build() override;
+
+private:
+    // the input image is a stack of tiles on the Y axis: [overview, tile(0,0), tile(0,1), ...]
+    const mtmd_image_f32::anyres_info anyres;
+    const int n_tiles;
+    const int tile_side; // patches per tile side
+};
+
 struct mtmd_graph_granite4_vision : mtmd_graph {
     mtmd_graph_granite4_vision(mtmd_subcontext * ctx, const mtmd_image_f32 & img)
         : mtmd_graph(ctx, img),

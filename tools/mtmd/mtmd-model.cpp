@@ -1333,6 +1333,20 @@ struct mtmd_model_loader {
 
                         hparams.set_warmup_n_tokens(28*28); // avoid OOM on warmup
                     } break;
+                case PROJECTOR_TYPE_MOLMO2:
+                    {
+                        get_u32(KEY_PROJ_SCALE_FACTOR, hparams.n_merge);
+                        get_u32(KEY_PREPROC_MAX_TILES, hparams.preproc_max_tiles);
+                        get_u32(KEY_PREPROC_OVERLAP_PATCHES, hparams.preproc_overlap_patches);
+                        const int side = hparams.image_size / hparams.patch_size;
+                        if (hparams.n_merge < 1 || hparams.preproc_max_tiles < 1 || hparams.preproc_max_tiles > 256 ||
+                            hparams.preproc_overlap_patches < 0 || 2 * hparams.preproc_overlap_patches >= side) {
+                            throw std::runtime_error(mtmd_format("%s: invalid tile settings\n", __func__));
+                        }
+                        if (hparams.feature_layers.size() != 2) {
+                            throw std::runtime_error(mtmd_format("%s: expected 2 feature layers\n", __func__));
+                        }
+                    } break;
                 case PROJECTOR_TYPE_GOT_OCR2:
                     {
                         // the image is stretched to a fixed square size
@@ -2585,6 +2599,22 @@ struct mtmd_model_loader {
             case PROJECTOR_TYPE_IDEFICS3:
                 {
                     model.mm_fc_w = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
+                } break;
+            case PROJECTOR_TYPE_MOLMO2:
+                {
+                    model.mm_pool_q_w = get_tensor(mtmd_format(TN_MM_POOL_Q, "weight"));
+                    model.mm_pool_q_b = get_tensor(mtmd_format(TN_MM_POOL_Q, "bias"));
+                    model.mm_pool_k_w = get_tensor(mtmd_format(TN_MM_POOL_K, "weight"));
+                    model.mm_pool_k_b = get_tensor(mtmd_format(TN_MM_POOL_K, "bias"));
+                    model.mm_pool_v_w = get_tensor(mtmd_format(TN_MM_POOL_V, "weight"));
+                    model.mm_pool_v_b = get_tensor(mtmd_format(TN_MM_POOL_V, "bias"));
+                    model.mm_pool_o_w = get_tensor(mtmd_format(TN_MM_POOL_O, "weight"));
+                    model.mm_pool_o_b = get_tensor(mtmd_format(TN_MM_POOL_O, "bias"));
+                    model.mm_1_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 1, "weight"));
+                    model.mm_2_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
+                    model.mm_2_b      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"));
+                    model.mm_3_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "weight"));
+                    model.mm_tok_embd = get_tensor(mtmd_format(TN_MM_TOK_EMBD, "weight"));
                 } break;
             case PROJECTOR_TYPE_GRANITE_DOCLING:
                 {
@@ -5394,6 +5424,12 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
             {
                 n_patches += 2; // for BOI and EOI token embeddings
             } break;
+        case PROJECTOR_TYPE_MOLMO2:
+            {
+                const mtmd_molmo2_layout layout(img->nx() / params.patch_size, params.preproc_overlap_patches,
+                                                params.n_merge, img->anyres.grid_x, img->anyres.grid_y);
+                n_patches = (int) layout.order.size();
+            } break;
         case PROJECTOR_TYPE_GOT_OCR2:
             {
                 // two stride-2 convolutions after the SAM encoder
@@ -5708,6 +5744,8 @@ int mtmd_model::n_mmproj_embd() const {
             return qf_proj_blocks[0].qf_proj_linear_w->ne[1];
         case PROJECTOR_TYPE_GRANITE4_VISION:
             return qf_proj_blocks.size() * hparams.projection_dim;
+        case PROJECTOR_TYPE_MOLMO2:
+            return mm_2_w->ne[1];
         case PROJECTOR_TYPE_GRANITE_DOCLING:
             // main embedding + deepstack
             return mm_2_w->ne[1] * (1 + n_deepstack_layers);

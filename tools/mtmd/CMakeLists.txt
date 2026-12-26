@@ -55,6 +55,7 @@ add_library(mtmd
             models/granite4-vision.cpp
             models/granite-docling.cpp
             models/got-ocr2.cpp
+            models/molmo2.cpp
             models/hunyuanvl.cpp
             models/hy-v4.cpp
             models/inkling2v.cpp

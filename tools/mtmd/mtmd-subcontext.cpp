@@ -2579,6 +2579,35 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                     set_input_f32("attn_mask", mask);
                 }
             } break;
+        case PROJECTOR_TYPE_MOLMO2:
+            {
+                const auto & img   = imgs.entries.front();
+                const int    merge = hparams.n_merge * hparams.n_merge;
+                mtmd_molmo2_layout layout(img.nx() / hparams.patch_size, hparams.preproc_overlap_patches,
+                                          hparams.n_merge, img.anyres.grid_x, img.anyres.grid_y);
+                const int n_img = (int) layout.pool.size() / merge;
+
+                std::vector<float> mask(layout.pool.size());
+                std::vector<float> mean(layout.pool.size());
+                for (int i = 0; i < n_img; i++) {
+                    int32_t * idx = layout.pool.data() + i * merge;
+                    const int n_valid = (int) std::count_if(idx, idx + merge, [](int32_t v) { return v >= 0; });
+                    for (int j = 0; j < merge; j++) {
+                        const bool valid = idx[j] >= 0;
+                        mask[i * merge + j] = valid ? 0.0f : -INFINITY;
+                        mean[i * merge + j] = valid ? 1.0f / n_valid : 0.0f;
+                        idx[j] = std::max(idx[j], 0);
+                    }
+                }
+                // the rows of mm.token_embd come after the image tokens
+                for (auto & v : layout.order) {
+                    v = v >= 0 ? v : n_img + (-1 - v);
+                }
+                set_input_i32("pool_idx",  layout.pool);
+                set_input_f32("pool_mask", mask);
+                set_input_f32("pool_mean", mean);
+                set_input_i32("tok_order", layout.order);
+            } break;
         case PROJECTOR_TYPE_GRANITE4_VISION:
             {
                 // Granite Vision 4.1 uses precomputed permutation index

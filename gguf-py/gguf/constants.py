@@ -488,6 +488,7 @@ class Keys:
         IMAGE_MAX_PIXELS      = "clip.vision.image_max_pixels"
         PREPROC_MIN_TILES     = "clip.vision.preproc_min_tiles"
         PREPROC_MAX_TILES     = "clip.vision.preproc_max_tiles"
+        PREPROC_OVERLAP_PATCHES  = "clip.vision.preproc_overlap_patches"
         PREPROC_DENSE_MAX_TILES  = "clip.vision.preproc_dense_max_tiles"
         PREPROC_DENSE_MAX_SCALE  = "clip.vision.preproc_dense_max_scale"
         PREPROC_DENSE_MIN_ASPECT = "clip.vision.preproc_dense_min_aspect"
@@ -1312,6 +1313,11 @@ class MODEL_TENSOR(IntEnum):
     V_MM_POST_NORM       = auto()
     V_MM_MID_NORM        = auto() # granite docling
     V_MM_POS_EMBD        = auto() # granite docling
+    V_MM_TOK_EMBD        = auto() # molmo2
+    V_MM_POOL_Q          = auto() # molmo2
+    V_MM_POOL_K          = auto() # molmo2
+    V_MM_POOL_V          = auto() # molmo2
+    V_MM_POOL_O          = auto() # molmo2
     V_MM_INP_NORM        = auto()
     V_MM_INP_PROJ        = auto() # gemma3
     V_MM_SOFT_EMB_NORM   = auto() # gemma3
@@ -2404,6 +2410,11 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
     MODEL_TENSOR.V_MM_POST_NORM:            "mm.post_norm",
     MODEL_TENSOR.V_MM_MID_NORM:             "mm.mid_norm",
     MODEL_TENSOR.V_MM_POS_EMBD:             "mm.position_embd",
+    MODEL_TENSOR.V_MM_TOK_EMBD:             "mm.token_embd",
+    MODEL_TENSOR.V_MM_POOL_Q:               "mm.pool.q",
+    MODEL_TENSOR.V_MM_POOL_K:               "mm.pool.k",
+    MODEL_TENSOR.V_MM_POOL_V:               "mm.pool.v",
+    MODEL_TENSOR.V_MM_POOL_O:               "mm.pool.out",
     MODEL_TENSOR.V_MM_INP_PROJ:             "mm.input_projection",
     MODEL_TENSOR.V_MM_INP_NORM:             "mm.input_norm",
     MODEL_TENSOR.V_MM_SOFT_EMB_NORM:        "mm.soft_emb_norm",         # gemma3n
@@ -2914,6 +2925,11 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
         MODEL_TENSOR.V_MM_POST_NORM,
         MODEL_TENSOR.V_MM_MID_NORM,
         MODEL_TENSOR.V_MM_POS_EMBD,
+        MODEL_TENSOR.V_MM_TOK_EMBD,
+        MODEL_TENSOR.V_MM_POOL_Q,
+        MODEL_TENSOR.V_MM_POOL_K,
+        MODEL_TENSOR.V_MM_POOL_V,
+        MODEL_TENSOR.V_MM_POOL_O,
         MODEL_TENSOR.V_MM_INP_PROJ,
         MODEL_TENSOR.V_MM_INP_NORM,
         MODEL_TENSOR.V_MM_SOFT_EMB_NORM,
@@ -8513,6 +8529,7 @@ class VisionProjectorType:
     GRANITE4_VISION = "granite4_vision"
     GRANITE_DOCLING = "granite_docling"
     GOT_OCR2 = "got_ocr2"
+    MOLMO2 = "molmo2"
     MUSE_GLIMMER   = "muse-glimmer"
     MUSE_GLIMMER_1_5 = "muse-glimmer-1.5"
     COHERE2V       = "cohere2v"

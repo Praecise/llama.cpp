@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+from typing import Any, Callable, Iterable, TYPE_CHECKING
+
+import torch
+
+if TYPE_CHECKING:
+    from torch import Tensor
+
+from .base import MmprojModel, ModelBase, gguf
+from .qwen import Qwen3Model
+
+
+@ModelBase.register("Molmo2ForConditionalGeneration")
+@ModelBase.example("allenai/Molmo2-8B", "allenai/Molmo2-4B")
+class Molmo2Model(Qwen3Model):
+    """Qwen3 with fused projections, the tokens around an image are embedded by the mmproj file"""
+
+    _RENAMES = {
+        "attn_norm":          "input_layernorm",
+        "ff_norm":            "post_attention_layernorm",
+        "mlp.ff_out":         "mlp.down_proj",
+        "self_attn.attn_out": "self_attn.o_proj",
+        "self_attn.q_norm":   "self_attn.q_norm",
+        "self_attn.k_norm":   "self_attn.k_norm",
+    }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.hparams["qk_norm_type"] != "qwen3" or self.hparams["norm_after"] or self.hparams.get("rope_scaling"):
+            raise NotImplementedError("Only the Molmo2 models built on Qwen3 are supported")
+        self.hparams["rms_norm_eps"] = self.hparams["layer_norm_eps"]
+
+    def set_vocab(self):
+        # the output layer does not have the additional tokens, they are never generated
+        n_vocab = self.hparams["vocab_size"]
+        self.hparams["vocab_size"] = n_vocab + self.hparams["additional_vocab_size"]
+        tokens, toktypes, tokpre = self.get_vocab_base()
+        self.hparams["vocab_size"] = n_vocab
+        self.gguf_writer.add_tokenizer_model("gpt2")
+        self.gguf_writer.add_tokenizer_pre(tokpre)
+        self.gguf_writer.add_token_list(tokens[:n_vocab])
+        self.gguf_writer.add_token_types(toktypes[:n_vocab])
+        special_vocab = gguf.SpecialVocab(self.dir_model, load_merges=True, n_vocab=n_vocab)
+        # the processor always puts the bos token first
+        special_vocab.add_special_token["bos"] = True
+        special_vocab.add_to_gguf(self.gguf_writer)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, _ = item
+        if name.startswith("model.vision_backbone.") or name == "model.transformer.wte.new_embedding":
+            return None
+        return super().filter_tensors(item)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if name == "model.transformer.wte.embedding":
+            yield from super().modify_tensors(data_torch, "model.embed_tokens.weight", bid)
+        elif name == "model.transformer.ln_f.weight":
+            yield from super().modify_tensors(data_torch, "model.norm.weight", bid)
+        elif name.startswith("model.transformer.blocks."):
+            assert bid is not None
+            prefix = f"model.layers.{bid}."
+            part = name.removeprefix(f"model.transformer.blocks.{bid}.").removesuffix(".weight")
+            if part == "self_attn.att_proj":
+                n_head, n_kv, d_head = (self.hparams[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim"))
+                parts = data_torch.split([n_head * d_head, n_kv * d_head, n_kv * d_head], dim=0)
+                for key, data in zip(("q_proj", "k_proj", "v_proj"), parts):
+                    yield from super().modify_tensors(data, f"{prefix}self_attn.{key}.weight", bid)
+            elif part == "mlp.ff_proj":
+                # the second half is the gate
+                up, gate = data_torch.chunk(2, dim=0)
+                yield from super().modify_tensors(up, f"{prefix}mlp.up_proj.weight", bid)
+                yield from super().modify_tensors(gate, f"{prefix}mlp.gate_proj.weight", bid)
+            else:
+                yield from super().modify_tensors(data_torch, f"{prefix}{self._RENAMES[part]}.weight", bid)
+        else:
+            yield from super().modify_tensors(data_torch, name, bid)
+
+
+@ModelBase.register("Molmo2ForConditionalGeneration")
+@ModelBase.example("allenai/Molmo2-8B", "allenai/Molmo2-4B")
+class Molmo2VisionModel(MmprojModel):
+    _VIT = "model.vision_backbone.image_vit."
+    _BLOCKS = {
+        "attention.wq":    gguf.MODEL_TENSOR.V_ENC_ATTN_Q,
+        "attention.wk":    gguf.MODEL_TENSOR.V_ENC_ATTN_K,
+        "attention.wv":    gguf.MODEL_TENSOR.V_ENC_ATTN_V,
+        "attention.wo":    gguf.MODEL_TENSOR.V_ENC_ATTN_O,
+        "attention_norm":  gguf.MODEL_TENSOR.V_ENC_INPUT_NORM,
+        "ffn_norm":        gguf.MODEL_TENSOR.V_ENC_POST_ATTN_NORM,
+        "feed_forward.w1": gguf.MODEL_TENSOR.V_ENC_FFN_UP,
+        "feed_forward.w2": gguf.MODEL_TENSOR.V_ENC_FFN_DOWN,
+    }
+    _POOL = {
+        "wq": gguf.MODEL_TENSOR.V_MM_POOL_Q,
+        "wk": gguf.MODEL_TENSOR.V_MM_POOL_K,
+        "wv": gguf.MODEL_TENSOR.V_MM_POOL_V,
+        "wo": gguf.MODEL_TENSOR.V_MM_POOL_O,
+    }
+
+    def get_vision_config(self) -> dict[str, Any]:
+        config = dict(self.global_config["vit_config"])
+        size = config["image_default_input_size"]
+        assert size[0] == size[1]
+        config["image_size"] = size[0]
+        config["patch_size"] = config["image_patch_size"]
+        # the layers after the last tapped one are not used
+        n_layer = config["num_hidden_layers"]
+        self.feature_layers = [il % n_layer for il in self.global_config["adapter_config"]["vit_layers"]]
+        config["num_hidden_layers"] = max(self.feature_layers) + 1
+        return config
+
+    def set_gguf_parameters(self):
+        super().set_gguf_parameters()
+        assert self.hparams_vision is not None
+        pre = self.preprocessor_config
+        pool, overlap = pre["pooling_size"], pre["overlap_margins"]
+        assert pool[0] == pool[1] and overlap[0] == overlap[1]
+        assert pre["image_use_col_tokens"] and not pre["use_single_crop_col_tokens"] and pre["use_single_crop_start_token"]
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.MOLMO2)
+        self.gguf_writer.add_vision_attention_layernorm_eps(self.hparams_vision["layer_norm_eps"])
+        self.gguf_writer.add_vision_use_gelu(True)
+        self.gguf_writer.add_vision_projector_scale_factor(pool[0])
+        self.gguf_writer.add_vision_preproc_max_tiles(pre["max_crops"])
+        self.gguf_writer.add_vision_preproc_overlap_patches(overlap[0])
+        self.gguf_writer.add_vision_feature_layers(self.feature_layers)
+
+    def tensor_force_quant(self, name, new_name, bid, n_dims):
+        if "patch_embd" in new_name or "position_embd" in new_name or "token_embd" in new_name:
+            return gguf.GGMLQuantizationType.F32
+        return super().tensor_force_quant(name, new_name, bid, n_dims)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, _ = item
+        if not name.startswith("model.vision_backbone.") and name != "model.transformer.wte.new_embedding":
+            return None
+        return super().filter_tensors(item)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        assert self.hparams_vision is not None
+        T = gguf.MODEL_TENSOR
+        if name == "model.transformer.wte.new_embedding":
+            first = self.global_config["text_config"]["vocab_size"]
+            def rows(*keys: str) -> Tensor:
+                return data_torch[torch.tensor([self.global_config[k] - first for k in keys])]
+            # same order as mtmd_molmo2_layout::token
+            yield self.format_tensor_name(T.V_MM_TOK_EMBD), rows(
+                "image_col_id", "image_start_token_id", "low_res_image_start_token_id", "image_end_token_id")
+            # added to every image embedding
+            yield self.format_tensor_name(T.V_MMPROJ, 2, ".bias"), rows("image_patch_id").squeeze(0)
+            return
+        if name == self._VIT + "positional_embedding":
+            yield self.format_tensor_name(T.V_ENC_EMBD_POS), data_torch
+            return
+        base, suffix = name.rsplit(".", 1)
+        suffix = "." + suffix
+        if base == self._VIT + "patch_embedding":
+            if suffix == ".weight":
+                # linear layer over (y, x, channel) -> conv
+                p = self.hparams_vision["patch_size"]
+                data_torch = data_torch.reshape(-1, p, p, 3).permute(0, 3, 1, 2)
+            yield self.format_tensor_name(T.V_ENC_EMBD_PATCH, suffix=suffix), data_torch
+        elif base.startswith(self._VIT + "transformer.resblocks."):
+            il, part = base.removeprefix(self._VIT + "transformer.resblocks.").split(".", 1)
+            if int(il) < self.hparams_vision["num_hidden_layers"]:
+                yield self.format_tensor_name(self._BLOCKS[part], int(il), suffix), data_torch
+        elif base.startswith("model.vision_backbone.image_pooling_2d."):
+            yield self.format_tensor_name(self._POOL[base.rsplit(".", 1)[1]], suffix=suffix), data_torch
+        else:
+            # w1 = gate, w2 = down, w3 = up
+            idx = int(base.removeprefix("model.vision_backbone.image_projector.w"))
+            yield self.format_tensor_name(T.V_MMPROJ, idx, suffix), data_torch

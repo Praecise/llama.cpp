@@ -381,6 +381,13 @@ struct mtmd_image_preprocessor_granite : mtmd_image_preprocessor_llava_uhd {
     mtmd_image_preproc_out preprocess(const mtmd_image_u8 & img) const override;
 };
 
+// stacks the overview and the overlapping tiles into one image, assembled in a single graph
+// ref: https://github.com/huggingface/transformers/blob/main/src/transformers/models/molmo2/modular_molmo2.py
+struct mtmd_image_preprocessor_molmo2 : mtmd_image_preprocessor {
+    mtmd_image_preprocessor_molmo2(const mtmd_model * model) : mtmd_image_preprocessor(model) {}
+    mtmd_image_preproc_out preprocess(const mtmd_image_u8 & img) const override;
+};
+
 // pick the patch grid closest to the input aspect ratio under the per-image token cap, stretch-resize.
 struct mtmd_image_preprocessor_muse_glimmer : mtmd_image_preprocessor {
     mtmd_image_preprocessor_muse_glimmer(const mtmd_model * model) : mtmd_image_preprocessor(model) {}

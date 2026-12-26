@@ -5,6 +5,7 @@
 #include "gguf.h"
 #include "mtmd.h"
 
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cmath>
@@ -56,6 +57,7 @@
 #define KEY_IMAGE_MAX_PIXELS        "clip.vision.image_max_pixels"
 #define KEY_PREPROC_MIN_TILES       "clip.vision.preproc_min_tiles"
 #define KEY_PREPROC_MAX_TILES       "clip.vision.preproc_max_tiles"
+#define KEY_PREPROC_OVERLAP_PATCHES  "clip.vision.preproc_overlap_patches"
 #define KEY_PREPROC_DENSE_MAX_TILES  "clip.vision.preproc_dense_max_tiles"
 #define KEY_PREPROC_DENSE_MAX_SCALE  "clip.vision.preproc_dense_max_scale"
 #define KEY_PREPROC_DENSE_MIN_ASPECT "clip.vision.preproc_dense_min_aspect"
@@ -178,6 +180,11 @@
 #define TN_MM_DOWN         "mm.down.%s"
 #define TN_MM_POST_NORM    "mm.post_norm.%s"
 #define TN_MM_MID_NORM     "mm.mid_norm.%s"         // granite docling
+#define TN_MM_TOK_EMBD     "mm.token_embd.%s"       // molmo2
+#define TN_MM_POOL_Q       "mm.pool.q.%s"           // molmo2
+#define TN_MM_POOL_K       "mm.pool.k.%s"           // molmo2
+#define TN_MM_POOL_V       "mm.pool.v.%s"           // molmo2
+#define TN_MM_POOL_O       "mm.pool.out.%s"         // molmo2
 #define TN_MM_POS_EMBD     "mm.position_embd.%s"    // granite docling
 #define TN_MVLM_PROJ_MLP   "mm.model.mlp.%d.%s"
 #define TN_MVLM_PROJ_BLOCK "mm.model.mb_block.%d.block.%d.%s"
@@ -646,6 +653,7 @@ enum projector_type {
     PROJECTOR_TYPE_GRANITE4_VISION,
     PROJECTOR_TYPE_GRANITE_DOCLING,
     PROJECTOR_TYPE_GOT_OCR2,
+    PROJECTOR_TYPE_MOLMO2,
     PROJECTOR_TYPE_MIMO_AUDIO,
     PROJECTOR_TYPE_QWEN3TTS_SPKENC,
     PROJECTOR_TYPE_QWEN3TTS_GEN,
@@ -758,6 +766,7 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_GRANITE4_VISION,   "granite4_vision"},
     { PROJECTOR_TYPE_GRANITE_DOCLING,   "granite_docling"},
     { PROJECTOR_TYPE_GOT_OCR2,          "got_ocr2"},
+    { PROJECTOR_TYPE_MOLMO2,            "molmo2"},
     { PROJECTOR_TYPE_MIMO_AUDIO,        "mimo_audio"},
     { PROJECTOR_TYPE_PARAKEET,          "parakeet"},
     { PROJECTOR_TYPE_QWEN3TTS_SPKENC,   "qwen3tts_spkenc"},
@@ -1033,6 +1042,54 @@ struct mtmd_image_f32 {
 
     size_t n_pixels() const {
         return (size_t) nx_ * (size_t) ny_;
+    }
+};
+
+// Molmo2: which patches every image token pools, and the order of the tokens
+// the image is a stack of tiles, [overview, tile(0,0), tile(0,1), ...], and the tiles overlap
+struct mtmd_molmo2_layout {
+    // tokens around the image, in the order of the "mm.token_embd" rows
+    enum token { TOK_COL, TOK_START, TOK_LOW_RES_START, TOK_END };
+
+    std::vector<int32_t> pool;  // n_merge^2 patch indices per image token, -1 is padding
+    std::vector<int32_t> order; // index of an image token, or -1 - token
+
+    mtmd_molmo2_layout(int side, int overlap, int merge, int grid_x, int grid_y) {
+        add_grid(side, side, merge, TOK_LOW_RES_START, false, [side](int y, int x) { return y * side + x; });
+        if (grid_x <= 0 || grid_y <= 0) {
+            return;
+        }
+        const int window = side - 2 * overlap;
+        const auto tile_of = [&](int p, int n) { return std::min(std::max(p - overlap, 0) / window, n - 1); };
+        add_grid(window * grid_y + 2 * overlap, window * grid_x + 2 * overlap, merge, TOK_START, true, [&](int y, int x) {
+            const int ty = tile_of(y, grid_y);
+            const int tx = tile_of(x, grid_x);
+            return (1 + ty * grid_x + tx) * side * side + (y - ty * window) * side + (x - tx * window);
+        });
+    }
+
+private:
+    template <typename F>
+    void add_grid(int h, int w, int merge, token start, bool col_tokens, F patch) {
+        const int rows  = (h + merge - 1) / merge;
+        const int cols  = (w + merge - 1) / merge;
+        const int pad_y = (rows * merge - h) / 2;
+        const int pad_x = (cols * merge - w) / 2;
+        order.push_back(-1 - start);
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                order.push_back((int32_t) (pool.size() / (merge * merge)));
+                for (int i = 0; i < merge * merge; i++) {
+                    const int y = r * merge + i / merge - pad_y;
+                    const int x = c * merge + i % merge - pad_x;
+                    pool.push_back(y >= 0 && y < h && x >= 0 && x < w ? patch(y, x) : -1);
+                }
+            }
+            if (col_tokens) {
+                order.push_back(-1 - TOK_COL);
+            }
+        }
+        order.push_back(-1 - TOK_END);
     }
 };
 

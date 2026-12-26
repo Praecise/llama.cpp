@@ -2394,6 +2394,105 @@ mtmd_image_preproc_out mtmd_image_preprocessor_granite::preprocess(const mtmd_im
 }
 
 //
+// mtmd_image_preprocessor_molmo2
+//
+
+// bilinear without antialiasing, torch.nn.functional.interpolate(align_corners=False)
+static mtmd_image_u8 resize_bilinear_no_antialias(const mtmd_image_u8 & src, const mtmd_image_size & size) {
+    struct sample { int i0, i1; float w; };
+    const auto samples = [](int n_src, int n_dst) {
+        std::vector<sample> res(n_dst);
+        const float scale = (float) n_src / n_dst;
+        for (int i = 0; i < n_dst; i++) {
+            const float x  = std::max(0.0f, (i + 0.5f) * scale - 0.5f);
+            const int   i0 = std::min((int) x, n_src - 1);
+            res[i] = { i0, std::min(i0 + 1, n_src - 1), x - i0 };
+        }
+        return res;
+    };
+    const auto xs = samples(src.get_size().width,  size.width);
+    const auto ys = samples(src.get_size().height, size.height);
+
+    mtmd_image_u8 dst;
+    dst.set_size(size, false);
+    for (int y = 0; y < size.height; y++) {
+        for (int x = 0; x < size.width; x++) {
+            const auto p00 = src.get_pixel(xs[x].i0, ys[y].i0);
+            const auto p01 = src.get_pixel(xs[x].i1, ys[y].i0);
+            const auto p10 = src.get_pixel(xs[x].i0, ys[y].i1);
+            const auto p11 = src.get_pixel(xs[x].i1, ys[y].i1);
+            std::array<uint8_t, 3> out;
+            for (int c = 0; c < 3; c++) {
+                const float top = p00[c] + (p01[c] - p00[c]) * xs[x].w;
+                const float bot = p10[c] + (p11[c] - p10[c]) * xs[x].w;
+                out[c] = (uint8_t) std::nearbyint(std::min(255.0f, std::max(0.0f, top + (bot - top) * ys[y].w)));
+            }
+            dst.set_pixel(x, y, out);
+        }
+    }
+    return dst;
+}
+
+mtmd_image_preproc_out mtmd_image_preprocessor_molmo2::preprocess(const mtmd_image_u8 & img) const {
+    const mtmd_image_size orig = img.get_size();
+    const int tile   = hparams.image_size;
+    const int margin = 2 * hparams.preproc_overlap_patches * hparams.patch_size;
+    const int window = tile - margin;
+
+    // the least upscale, or the least downscale if every grid needs one
+    int   grid_x = 1;
+    int   grid_y = 1;
+    float best   = 0.0f;
+    bool  best_up = false;
+    for (int n = 1; n <= hparams.preproc_max_tiles; n++) {
+        for (int h = 1; h <= n; h++) {
+            if (n % h != 0) {
+                continue;
+            }
+            const int   w     = n / h;
+            // an image smaller than the margins has a size of zero or less here
+            const float scale = std::min((float) (h * window) / (orig.height - margin), (float) (w * window) / (orig.width - margin));
+            const bool  up    = scale >= 1.0f;
+            const bool  first = n == 1;
+            if (first || (up && !best_up) || (up && scale < best) || (!up && !best_up && scale > best)) {
+                best    = scale;
+                best_up = up;
+                grid_x  = w;
+                grid_y  = h;
+            }
+        }
+    }
+
+    const mtmd_image_u8 overview = resize_bilinear_no_antialias(img, { tile, tile });
+    const mtmd_image_u8 canvas   = resize_bilinear_no_antialias(img, { grid_x * window + margin, grid_y * window + margin });
+
+    mtmd_image_u8 stacked;
+    stacked.set_size({ tile, tile * (1 + grid_x * grid_y) }, false);
+    const auto copy_tile = [&](const mtmd_image_u8 & src, int src_x, int src_y, int dst_idx) {
+        for (int y = 0; y < tile; y++) {
+            for (int x = 0; x < tile; x++) {
+                stacked.set_pixel(x, dst_idx * tile + y, src.get_pixel(src_x + x, src_y + y));
+            }
+        }
+    };
+    copy_tile(overview, 0, 0, 0);
+    for (int ty = 0; ty < grid_y; ty++) {
+        for (int tx = 0; tx < grid_x; tx++) {
+            copy_tile(canvas, tx * window, ty * window, 1 + ty * grid_x + tx);
+        }
+    }
+
+    mtmd_image_preproc_out output;
+    output.append(hparams, stacked, true);
+    auto & entry = output.entries.back();
+    entry.anyres.grid_x  = grid_x;
+    entry.anyres.grid_y  = grid_y;
+    entry.anyres.orig_nx = orig.width;
+    entry.anyres.orig_ny = orig.height;
+    return output;
+}
+
+//
 // mtmd_image_preprocessor_muse_glimmer
 //
 

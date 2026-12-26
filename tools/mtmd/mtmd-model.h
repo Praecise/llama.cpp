@@ -97,6 +97,7 @@ struct mtmd_hparams {
     std::vector<mtmd_image_size> image_res_candidates;
     int32_t preproc_min_tiles = 0;
     int32_t preproc_max_tiles = 0;
+    int32_t preproc_overlap_patches = 0; // molmo2: patches that a tile shares with its neighbour, dropped on each side
     // granite docling: more tiles for the pages that preproc_max_tiles would shrink too much
     int32_t preproc_dense_max_tiles  = 0;
     float   preproc_dense_max_scale  = 0.0f;
@@ -1465,6 +1466,17 @@ struct mtmd_model {
     ggml_tensor * mm_norm_mid_w = nullptr;
     ggml_tensor * mm_norm_mid_b = nullptr;
     ggml_tensor * mm_pos_embd   = nullptr;
+
+    // molmo2: attention pooling and the text embeddings of the tokens around the image
+    ggml_tensor * mm_pool_q_w = nullptr;
+    ggml_tensor * mm_pool_q_b = nullptr;
+    ggml_tensor * mm_pool_k_w = nullptr;
+    ggml_tensor * mm_pool_k_b = nullptr;
+    ggml_tensor * mm_pool_v_w = nullptr;
+    ggml_tensor * mm_pool_v_b = nullptr;
+    ggml_tensor * mm_pool_o_w = nullptr;
+    ggml_tensor * mm_pool_o_b = nullptr;
+    ggml_tensor * mm_tok_embd = nullptr;
 
     // mimo-audio-tokenizer: post-transformer downsample + RVQ codebook
     // higgs-audio: depthwise downsample conv of the projector
