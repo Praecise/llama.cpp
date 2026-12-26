@@ -15,6 +15,7 @@ from .qwen import Qwen3Model
 @ModelBase.example("allenai/Molmo2-8B", "allenai/Molmo2-4B")
 class Molmo2Model(Qwen3Model):
     """Qwen3 with fused projections, the tokens around an image are embedded by the mmproj file"""
+    model_arch = gguf.MODEL_ARCH.QWEN3
 
     _RENAMES = {
         "attn_norm":          "input_layernorm",

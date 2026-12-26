@@ -86,6 +86,8 @@ class Qwen2Model(TextModel):
 @ModelBase.register("GotOcr2ForConditionalGeneration", "GOTQwenForCausalLM")
 @ModelBase.example("stepfun-ai/GOT-OCR-2.0-hf", "stepfun-ai/GOT-OCR2_0")
 class GotOcr2Model(Qwen2Model):
+    model_arch = gguf.MODEL_ARCH.QWEN2
+
     # the checkpoints have no chat template, this is the prompt of their processor
     _CHAT_TEMPLATE = (
         "{%- if messages[0]['role'] != 'system' -%}"
