@@ -468,6 +468,13 @@ class DeepseekV2Model(TextModel):
                 raise ValueError(f"Unprocessed experts: {experts}")
 
 
+@ModelBase.register("AXK1ForCausalLM")
+@ModelBase.example("skt/A.X-K1")
+class AXK1Model(DeepseekV2Model):
+    """DeepSeek-V3 with a norm on the MoE output"""
+    model_arch = gguf.MODEL_ARCH.DEEPSEEK2
+
+
 @ModelBase.register("DeepseekV32ForCausalLM")
 @ModelBase.example("deepseek-ai/DeepSeek-V3.2-Exp")
 class DeepseekV32Model(DeepseekV2Model):

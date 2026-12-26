@@ -17,6 +17,9 @@ __all__ = [
 
 
 TEXT_MODEL_MAP: dict[str, str] = {
+    "AXK1ForCausalLM": "deepseek",
+    "AXK2ForCausalLM": "axk2",
+    "HyperCLOVAXForCausalLM": "granite",
     "NEOChatModel": "sensenova_u1",
     "AfmoeForCausalLM": "afmoe",
     "AionInstructForCausalLM": "aion",

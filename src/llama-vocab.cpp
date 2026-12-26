@@ -613,6 +613,15 @@ struct llm_tokenizer_bpe : llm_tokenizer {
                 };
                 byte_encode = false;
                 break;
+            case LLAMA_VOCAB_PRE_TYPE_AXK2:
+                regex_exprs = {
+                    // original regexes from tokenizer.json - runs of CJK/kana are isolated first
+                    // "[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+"
+                    // "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+                    "[一-龥぀-ゟ゠-ヿ]+",
+                    "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+",
+                };
+                break;
             default:
                 // default regex for BPE tokenization pre-processing
                 regex_exprs = {
@@ -2600,7 +2609,8 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
                 tokenizer_pre == "olmo") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_OLMO;
             } else if (
-                tokenizer_pre == "dbrx") {
+                tokenizer_pre == "dbrx" ||
+                tokenizer_pre == "hyperclovax") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_DBRX;
                 clean_spaces = false;
             } else if (
@@ -2792,6 +2802,10 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
             } else if (
                 tokenizer_pre == "zonos3") {
                 pre_type = LLAMA_VOCAB_PRE_TYPE_ZONOS3;
+                clean_spaces = false;
+            } else if (
+                tokenizer_pre == "axk2") {
+                pre_type = LLAMA_VOCAB_PRE_TYPE_AXK2;
                 clean_spaces = false;
             } else {
                 throw std::runtime_error(format("unknown pre-tokenizer type: '%s'", tokenizer_pre.c_str()));

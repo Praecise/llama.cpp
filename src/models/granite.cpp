@@ -83,6 +83,10 @@ void llama_model_granite::load_arch_tensors(llama_model_loader &) {
 
         layer.ffn_norm = create_tensor(tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0);
 
+        // optional norms on the sub-layer outputs (HyperCLOVA X)
+        layer.attn_post_norm = create_tensor(tn(LLM_TENSOR_ATTN_POST_NORM, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
+        layer.ffn_post_norm  = create_tensor(tn(LLM_TENSOR_FFN_POST_NORM,  "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
+
         if (hparams.rope_scaling_type_train == LLAMA_ROPE_SCALING_TYPE_LONGROPE) {
             layer.rope_long  = create_tensor(tn(LLM_TENSOR_ROPE_FACTORS_LONG,  "weight", i), {n_rot/2}, TENSOR_NOT_REQUIRED | (i != 0 ? TENSOR_DUPLICATED : 0));
             layer.rope_short = create_tensor(tn(LLM_TENSOR_ROPE_FACTORS_SHORT, "weight", i), {n_rot/2}, TENSOR_NOT_REQUIRED | (i != 0 ? TENSOR_DUPLICATED : 0));
@@ -229,6 +233,11 @@ ggml_tensor * llama_model_granite::graph::build_layer_ffn(
           ggml_tensor       * inpSA,
     const int                 il) {
 
+    if (model.layers[il].attn_post_norm) {
+        cur = build_norm(cur, model.layers[il].attn_post_norm, NULL, LLM_NORM_RMS, il);
+        cb(cur, "attn_post_norm", il);
+    }
+
     // For Granite architectures - scale residual
     if (hparams.f_residual_scale) {
         cur = ggml_scale(ctx0, cur, hparams.f_residual_scale);
@@ -287,6 +296,11 @@ ggml_tensor * llama_model_granite::graph::build_layer_ffn(
         } else {
             cur = moe_out;
         }
+    }
+
+    if (model.layers[il].ffn_post_norm) {
+        cur = build_norm(cur, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, il);
+        cb(cur, "ffn_post_norm", il);
     }
 
     // For Granite architectures - scale residual

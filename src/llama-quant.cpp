@@ -331,6 +331,16 @@ static bool tensor_allows_quantization(const llama_model_quantize_params * param
         quantize &= name.find("mudd_")               == std::string::npos;
     }
 
+    // keep the same tensors out of quantization that the released A.X-K2 weights keep out of FP8
+    // (its quantization_config lists modules_to_not_convert: lm_head, W_up, W_down, weights_proj)
+    if (arch == LLM_ARCH_AXK2) {
+        quantize &= name != "output.weight";
+        quantize &= name != "token_embd.weight";
+        quantize &= name.find("norm_gate_a.weight")    == std::string::npos;
+        quantize &= name.find("norm_gate_b.weight")    == std::string::npos;
+        quantize &= name.find("indexer.proj.weight")   == std::string::npos;
+    }
+
     if (arch == LLM_ARCH_GLM_LOOP) {
         quantize &= name.find("loop_gate_") != 0;
     }

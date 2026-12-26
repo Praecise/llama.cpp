@@ -168,6 +168,18 @@ class GraniteMoeSWAModel(GraniteSWAModel):
         yield from super().modify_tensors(data_torch, name, bid)
 
 
+@ModelBase.register("HyperCLOVAXForCausalLM")
+@ModelBase.example("naver-hyperclovax/HyperCLOVAX-SEED-Think-14B")
+class HyperCLOVAXModel(GraniteModel):
+    """Granite with a norm on each sub-layer output"""
+    model_arch = gguf.MODEL_ARCH.GRANITE
+
+    def set_gguf_parameters(self):
+        # the logits are multiplied by this value, Granite divides by it
+        self.hparams["logits_scaling"] = 1.0 / self.hparams.get("logits_scaling", 1.0)
+        super().set_gguf_parameters()
+
+
 @ModelBase.register("GraniteMoeForCausalLM", "GraniteMoeSharedForCausalLM")
 @ModelBase.example("ibm-granite/granite-3.1-3b-a800m-instruct")
 class GraniteMoeModel(GraniteModel):

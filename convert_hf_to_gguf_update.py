@@ -170,6 +170,8 @@ models = [
     {"name": "inkling2",         "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/thinkingmachines/Inkling-2-Small", },
     {"name": "domyn-edge",       "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/domyn/Domyn-Edge-Teacher-IF", },
     {"name": "raon",             "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/KRAFTON/Raon-1-mini-preview", },
+    {"name": "axk2",             "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/skt/A.X-K2", },
+    {"name": "hyperclovax",      "tokt": TOKENIZER_TYPE.BPE, "repo": "https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B", },
 ]
 
 # some models are known to be broken upstream, so we will skip them as exceptions

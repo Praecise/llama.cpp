@@ -137,6 +137,9 @@ void llama_model_deepseek2::load_arch_tensors(llama_model_loader & ml) {
             layer.ffn_gate_inp = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP, "weight", i), {n_embd, n_expert}, flags);
             layer.ffn_exp_probs_b = create_tensor(tn(LLM_TENSOR_FFN_EXP_PROBS_B, "bias", i), {n_expert}, TENSOR_NOT_REQUIRED | flags);
 
+            // optional norm on the MoE output (A.X K1)
+            layer.ffn_post_norm = create_tensor(tn(LLM_TENSOR_FFN_POST_NORM, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED | flags);
+
             if (n_expert == 0) {
                 throw std::runtime_error("n_expert must be > 0");
             }
@@ -671,6 +674,11 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
 
                 cur = ggml_add(ctx0, moe_out, ffn_shexp);
                 cb(cur, "ffn_out", il);
+            }
+
+            if (model.layers[il].ffn_post_norm) {
+                cur = build_norm(cur, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, il);
+                cb(cur, "ffn_post_norm", il);
             }
         }
         cur = ggml_add(ctx0, cur, ffn_inp);

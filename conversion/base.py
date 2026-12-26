@@ -2615,6 +2615,12 @@ class TextModel(ModelBase):
         if chkhsh == "ffdae2f611dc6903980be2fbb108467cb97376d7d03cd332bb7e2602f87fa1f1":
             # ref: https://huggingface.co/KRAFTON/Raon-1-mini-preview
             res = "raon"
+        if chkhsh == "a7cafb5f55b1a0c289dfcbe964388ba449cb6bf373d5fe8f356185e84e5888c7":
+            # ref: https://huggingface.co/skt/A.X-K2
+            res = "axk2"
+        if chkhsh == "a8594e3edff7c29c003940395316294b2c623e09894deebbc65f33f1515df79e":
+            # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B
+            res = "hyperclovax"
 
         if res is None:
             logger.warning("\n")
