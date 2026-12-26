@@ -8512,6 +8512,7 @@ class VisionProjectorType:
     MIMO_AUDIO     = "mimo_audio"
     GRANITE4_VISION = "granite4_vision"
     GRANITE_DOCLING = "granite_docling"
+    GOT_OCR2 = "got_ocr2"
     MUSE_GLIMMER   = "muse-glimmer"
     MUSE_GLIMMER_1_5 = "muse-glimmer-1.5"
     COHERE2V       = "cohere2v"

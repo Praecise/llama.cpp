@@ -83,6 +83,34 @@ class Qwen2Model(TextModel):
         yield from super().modify_tensors(data_torch, name, bid)
 
 
+@ModelBase.register("GotOcr2ForConditionalGeneration", "GOTQwenForCausalLM")
+@ModelBase.example("stepfun-ai/GOT-OCR-2.0-hf", "stepfun-ai/GOT-OCR2_0")
+class GotOcr2Model(Qwen2Model):
+    # the checkpoints have no chat template, this is the prompt of their processor
+    _CHAT_TEMPLATE = (
+        "{%- if messages[0]['role'] != 'system' -%}"
+        "{{- '<|im_start|>system\\nYou should follow the instructions carefully and explain your answers in detail.<|im_end|>' -}}"
+        "{%- endif -%}"
+        "{%- for message in messages -%}"
+        "{{- '<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' -}}"
+        "{%- endfor -%}"
+        "{%- if add_generation_prompt -%}{{- '<|im_start|>assistant\\n' -}}{%- endif -%}"
+    )
+
+    def set_vocab(self):
+        if (self.dir_model / "tokenizer.json").is_file():
+            self._set_vocab_gpt2()
+        else:
+            self._set_vocab_qwen()
+        self.gguf_writer.add_chat_template(self._CHAT_TEMPLATE)
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        if "vision_tower" in item[0] or "mm_projector_vary" in item[0]:
+            return None
+        return super().filter_tensors(item)
+
+
 @ModelBase.register("Qwen2MoeForCausalLM")
 @ModelBase.example("Qwen/Qwen1.5-MoE-A2.7B")
 class Qwen2MoeModel(TextModel):

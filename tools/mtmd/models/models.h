@@ -217,6 +217,12 @@ struct mtmd_graph_deepseekocr2 : mtmd_graph_deepseekocr {
     bool support_batch() const override { return true; }
 };
 
+struct mtmd_graph_got_ocr2 : mtmd_graph_deepseekocr {
+    mtmd_graph_got_ocr2(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph_deepseekocr(ctx, img) {}
+    ggml_cgraph * build() override; // reuses build_sam() from base
+    bool support_batch() const override { return false; }
+};
+
 struct mtmd_graph_conformer : mtmd_graph {
     mtmd_graph_conformer(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
     ggml_cgraph * build() override;

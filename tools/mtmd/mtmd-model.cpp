@@ -1333,6 +1333,17 @@ struct mtmd_model_loader {
 
                         hparams.set_warmup_n_tokens(28*28); // avoid OOM on warmup
                     } break;
+                case PROJECTOR_TYPE_GOT_OCR2:
+                    {
+                        // the image is stretched to a fixed square size
+                        hparams.image_resize_algo = RESIZE_ALGO_BICUBIC;
+                        hparams.image_resize_pad  = PAD_NONE;
+                        hparams.ffn_op            = FFN_GELU_ERF;
+                        get_u32(KEY_SAM_N_BLOCK, hparams.sam_n_layer, true);
+                        get_u32(KEY_SAM_N_HEAD, hparams.sam_n_head, true);
+                        get_u32(KEY_SAM_N_EMBD, hparams.sam_n_embd, true);
+                        get_u32(KEY_ATTN_WINDOW_SIZE, hparams.attn_window_size, true);
+                    } break;
                 case PROJECTOR_TYPE_DEEPSEEKOCR:
                 case PROJECTOR_TYPE_DEEPSEEKOCR2:
                     {
@@ -1753,7 +1764,8 @@ struct mtmd_model_loader {
             model.modality  == MTMD_MODALITY_VISION &&
             model.proj_type != PROJECTOR_TYPE_GEMMA3NV &&
             model.proj_type != PROJECTOR_TYPE_DEEPSEEKOCR &&
-            model.proj_type != PROJECTOR_TYPE_DEEPSEEKOCR2);
+            model.proj_type != PROJECTOR_TYPE_DEEPSEEKOCR2 &&
+            model.proj_type != PROJECTOR_TYPE_GOT_OCR2);
 
         model.patch_bias = get_tensor(TN_PATCH_BIAS, false);
         model.patch_embeddings_0 = get_tensor(TN_PATCH_EMBD,   has_patch_embd);
@@ -1780,7 +1792,8 @@ struct mtmd_model_loader {
             model.proj_type != PROJECTOR_TYPE_VIBEVOICE_ASR &&
             model.proj_type != PROJECTOR_TYPE_CHATTERBOX &&
             model.proj_type != PROJECTOR_TYPE_CHATTERBOX_SPKENC &&
-            model.proj_type != PROJECTOR_TYPE_YUE2_GEN);
+            model.proj_type != PROJECTOR_TYPE_YUE2_GEN &&
+            model.proj_type != PROJECTOR_TYPE_GOT_OCR2);
 
         // layers
         const int n_layers_to_load = has_standard_layers ? hparams.n_layer : 0;
@@ -4242,6 +4255,7 @@ struct mtmd_model_loader {
                 } break;
             case PROJECTOR_TYPE_DEEPSEEKOCR:
             case PROJECTOR_TYPE_DEEPSEEKOCR2:
+            case PROJECTOR_TYPE_GOT_OCR2:
                 {
                     model.pos_embed          = get_tensor(mtmd_format(TN_SAM_POS_EMBD,   "weight"));
                     model.patch_embed_proj_w = get_tensor(mtmd_format(TN_SAM_PATCH_EMBD, "weight"));
@@ -4274,7 +4288,7 @@ struct mtmd_model_loader {
                     model.net_2          = get_tensor(mtmd_format(TN_SAM_NET, 2, "weight"));
                     model.net_3          = get_tensor(mtmd_format(TN_SAM_NET, 3, "weight"));
                     model.image_newline  = get_tensor(TN_IMAGE_NEWLINE, false);
-                    model.view_seperator = get_tensor(TN_IMAGE_SEPERATOR);
+                    model.view_seperator = get_tensor(TN_IMAGE_SEPERATOR, model.proj_type != PROJECTOR_TYPE_GOT_OCR2);
                     model.mm_fc_w        = get_tensor(mtmd_format(TN_MM_PROJECTOR, "weight"));
                     model.mm_fc_b        = get_tensor(mtmd_format(TN_MM_PROJECTOR, "bias"));
                     model.resample_query_768  = get_tensor(mtmd_format(TN_RESMPL_QUERY, 768, "weight"), false);
@@ -5380,6 +5394,11 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
             {
                 n_patches += 2; // for BOI and EOI token embeddings
             } break;
+        case PROJECTOR_TYPE_GOT_OCR2:
+            {
+                // two stride-2 convolutions after the SAM encoder
+                n_patches /= 16;
+            } break;
         case PROJECTOR_TYPE_DEEPSEEKOCR:
         {
             // SAM encoder applies two stride-2 convolutions (net_2 and net_3)
@@ -5678,6 +5697,7 @@ int mtmd_model::n_mmproj_embd() const {
             return mm_4h_to_h_w->ne[1];
         case PROJECTOR_TYPE_DEEPSEEKOCR:
         case PROJECTOR_TYPE_DEEPSEEKOCR2:
+        case PROJECTOR_TYPE_GOT_OCR2:
             return mm_fc_w->ne[1];
         case PROJECTOR_TYPE_LFM2A:
             return position_embeddings->ne[0];

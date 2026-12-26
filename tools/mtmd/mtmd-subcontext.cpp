@@ -1749,6 +1749,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             } break;
         case PROJECTOR_TYPE_DEEPSEEKOCR:
         case PROJECTOR_TYPE_DEEPSEEKOCR2:
+        case PROJECTOR_TYPE_GOT_OCR2:
             {
                 GGML_ASSERT(
                     (pos_w == pos_h) // overview image

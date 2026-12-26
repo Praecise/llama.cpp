@@ -1215,6 +1215,13 @@ struct mtmd_context {
                     img_end = "<end_of_image>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
+            case PROJECTOR_TYPE_GOT_OCR2:
+                {
+                    // <img> (image embeddings) </img>\n
+                    img_beg = "<img>";
+                    img_end = "</img>\n";
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(ctx_v);
+                } break;
             case PROJECTOR_TYPE_GRANITE_DOCLING:
                 {
                     // same tile markers as Idefics3, tiles first and then the thumbnail
