@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Callable, Iterable, TYPE_CHECKING
 
 import torch
@@ -9,6 +11,17 @@ if TYPE_CHECKING:
 
 from .base import MmprojModel, ModelBase, gguf
 from .qwen import Qwen3Model
+
+
+def _is_molmo2(dir_model: Path) -> bool:
+    path = dir_model / "config.json"
+    return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("model_type") == "molmo2"
+
+
+@ModelBase.register_hparams_loader(_is_molmo2)
+def _load_molmo2(dir_model: Path) -> dict[str, Any]:
+    # recent transformers rename the keys of the published config
+    return json.loads((dir_model / "config.json").read_text(encoding="utf-8"))
 
 
 @ModelBase.register("Molmo2ForConditionalGeneration")
