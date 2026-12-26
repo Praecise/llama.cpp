@@ -538,7 +538,6 @@ static void lightning_indexer_few_heads(ggml_backend_cuda_context & ctx,
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_Q5_0)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_Q5_1)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_Q8_0)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_F8_E4M3)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_BF16)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, N_HEAD, k, GGML_TYPE_F32)
         GGML_ABORT("fatal error");
@@ -557,7 +556,6 @@ static void lightning_indexer_few_heads(ggml_backend_cuda_context & ctx,
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_Q5_0)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_Q5_1)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_Q8_0)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_F8_E4M3)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_BF16)
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, N_HEAD, k, GGML_TYPE_F32)
         GGML_ABORT("fatal error");
