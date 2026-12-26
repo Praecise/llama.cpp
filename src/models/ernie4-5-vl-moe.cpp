@@ -37,7 +37,7 @@ void llama_model_ernie4_5_vl_moe::load_arch_tensors(llama_model_loader & ml) {
 }
 
 std::unique_ptr<llm_graph_context> llama_model_ernie4_5_vl_moe::build_arch_graph(const llm_graph_params & params) const {
-    return std::make_unique<graph>(*this, params);
+    return std::make_unique<graph>(params);
 }
 
 // which experts the tokens of the ubatch use, and the rope factors that pick the pairs of each axis
