@@ -1622,6 +1622,23 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
             {
                 set_input_f32("inp_feats", *params->feats);
             } break;
+        case PROJECTOR_TYPE_REVERB_GEN:
+            {
+                using g = mtmd_graph_reverb_gen;
+                if (params->gen_process == MTMD_SUBCTX_GEN_PROCESS_LATENT_OUT) {
+                    set_input_f32("inp_feats", *params->feats);
+                } else {
+                    // frame-major codes -> table rows, only the embd table has a mask row
+                    const bool    embd    = params->gen_process == MTMD_SUBCTX_GEN_PROCESS_LATENT_IN;
+                    const int32_t n_entry = embd ? g::n_codes : g::mask_code;
+                    std::vector<int32_t> ids(params->codes->size());
+                    for (size_t i = 0; i < ids.size(); i++) {
+                        const int32_t c = (int32_t) (i % g::n_codebooks);
+                        ids[i] = c * n_entry + std::clamp<int32_t>((*params->codes)[i], 0, n_entry - 1);
+                    }
+                    set_input_i32("inp_codes", ids);
+                }
+            } break;
         case PROJECTOR_TYPE_VOXCPM2_GEN:
             {
                 auto set_positions = [&](const char * name) {
@@ -1892,6 +1909,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         case PROJECTOR_TYPE_ZONOS3_SPKENC:
         case PROJECTOR_TYPE_FISH_S2_SPKENC:
         case PROJECTOR_TYPE_VOXCPM2_SPKENC:
+        case PROJECTOR_TYPE_REVERB_SPKENC:
             {
                 // do nothing
             } break;
@@ -2722,7 +2740,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         return n_frames;
     };
 
-    if (model.proj_type == PROJECTOR_TYPE_FISH_S2_SPKENC && params->out_codes) {
+    if ((model.proj_type == PROJECTOR_TYPE_FISH_S2_SPKENC || model.proj_type == PROJECTOR_TYPE_REVERB_SPKENC) && params->out_codes) {
         read_ref_codes(*params->out_codes);
         return true;
     }
@@ -2985,7 +3003,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         // drop the tail audio that comes from the code-0 rear padding; drama3, fish_s2, yue2, minimax_music3 and the qwen3 decoders,
         // whose graph is sized to the frames of the call, have no padding
         if (model.proj_type != PROJECTOR_TYPE_DRAMA3_GEN && model.proj_type != PROJECTOR_TYPE_FISH_S2_GEN && model.proj_type != PROJECTOR_TYPE_YUE2_GEN &&
-                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN &&
+                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN && model.proj_type != PROJECTOR_TYPE_REVERB_GEN &&
                 model.proj_type != PROJECTOR_TYPE_QWEN3TTS_GEN &&
                 model.proj_type != PROJECTOR_TYPE_QWEN3OMNI_GEN) {
             const int64_t n_codes    = params->codes ? model.gen_code_head_w->ne[2] + 1 : 0;
