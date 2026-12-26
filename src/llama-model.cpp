@@ -3615,6 +3615,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                         // all layers have both an attention KV cache and a recurrent (conv) state
                         filter_attn = [&](uint32_t) { return true; };
                         filter_recr = [&](uint32_t) { return true; };
+                    } else if (arch == LLM_ARCH_QUARK) {
+                        // the local layers keep a SWA KV cache and a conv state, the global layers a full KV cache
+                        filter_attn = [&](uint32_t) { return true; };
+                        filter_recr = [&](uint32_t il) { return hparams.is_recr(il); };
                     } else if (arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE || arch == LLM_ARCH_DORY2) {
                         filter_attn = [&](uint32_t il) {
                             if (arch == LLM_ARCH_DORY2 && static_cast<const llama_model_dory2 &>(*this).cache_layer[il] != il) {
