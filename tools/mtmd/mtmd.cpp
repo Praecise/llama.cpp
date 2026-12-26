@@ -1205,7 +1205,7 @@ struct mtmd_context {
                 {
                     // (image embeddings) <bos> ...
                     bos_after_media = true;
-                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(ctx_v);
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
             case PROJECTOR_TYPE_GEMMA3:
             case PROJECTOR_TYPE_GEMMA3NV:
@@ -1234,7 +1234,7 @@ struct mtmd_context {
                     // <img> (image embeddings) </img>\n
                     img_beg = "<img>";
                     img_end = "</img>\n";
-                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(ctx_v);
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_fixed_size>(models.v.get());
                 } break;
             case PROJECTOR_TYPE_GRANITE_DOCLING:
                 {
