@@ -221,7 +221,7 @@ class Ernie4_5VLMoeModel(Ernie4_5Model):
             yield self.format_tensor_name(tensor, bid), data_torch.T
             return
 
-        if name.endswith(".e_score_correction_bias"):
+        if name.endswith((".e_score_correction_bias", ".e_score_correction.bias")):
             if data_torch.shape != (2, self.n_expert):
                 raise ValueError(f"unexpected router bias shape {tuple(data_torch.shape)}")
             yield self.format_tensor_name(gguf.MODEL_TENSOR.FFN_EXP_PROBS_B, bid, ".bias"), data_torch[0]
@@ -243,6 +243,11 @@ class Ernie4_5VLMoeModel(Ernie4_5Model):
             return
 
         yield from super().modify_tensors(data_torch, name, bid)
+
+    def tensor_force_quant(self, name: str, new_name: str, bid: int | None, n_dims: int) -> gguf.GGMLQuantizationType | bool:
+        if ".vis_gate_inp." in new_name:
+            return gguf.GGMLQuantizationType.F32
+        return super().tensor_force_quant(name, new_name, bid, n_dims)
 
     def prepare_tensors(self):
         super().prepare_tensors()
