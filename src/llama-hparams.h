@@ -144,6 +144,7 @@ struct llama_hparams {
     uint32_t n_expert_shared    = 0;
     uint32_t n_norm_groups      = 0;
     uint32_t n_expert_groups    = 0;
+    uint32_t n_expert_zero      = 0; // router outputs after the experts that pass the input through unchanged
     uint32_t n_group_used       = 0;
     uint32_t n_group_experts    = 0;
 

@@ -916,6 +916,9 @@ class GGUFWriter:
     def add_expert_shared_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_SHARED_COUNT.format(arch=self.arch), count)
 
+    def add_expert_zero_count(self, count: int) -> None:
+        self.add_uint32(Keys.LLM.EXPERT_ZERO_COUNT.format(arch=self.arch), count)
+
     def add_expert_group_count(self, count: int) -> None:
         self.add_uint32(Keys.LLM.EXPERT_GROUP_COUNT.format(arch=self.arch), count)
 

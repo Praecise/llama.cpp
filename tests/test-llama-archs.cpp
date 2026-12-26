@@ -322,6 +322,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
             || arch == LLM_ARCH_DOTS3NOTE
             || arch == LLM_ARCH_KIMI_LINEAR
             || arch == LLM_ARCH_BAILINGMOE25
+            || arch == LLM_ARCH_LONGCAT_FLASH
             || arch == LLM_ARCH_BAILINGMOE3
             || arch == LLM_ARCH_KIMI_K3
             || arch == LLM_ARCH_KIMI_K31
@@ -475,6 +476,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
             || arch == LLM_ARCH_DOTS3NOTE
             || arch == LLM_ARCH_KIMI_LINEAR
             || arch == LLM_ARCH_BAILINGMOE25
+            || arch == LLM_ARCH_LONGCAT_FLASH
             || arch == LLM_ARCH_BAILINGMOE3
             || arch == LLM_ARCH_KIMI_K3
             || arch == LLM_ARCH_KIMI_K31
@@ -1030,6 +1032,9 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     ms.add_kv(LLM_KV_ACTIVATION_SITU_LINEAR_BETA, 25.0f);
     ms.add_kv(LLM_KV_KDA_GATE_LOWER_BOUND,        -5.0f);
 
+    if (arch == LLM_ARCH_LONGCAT_FLASH) {
+        ms.add_kv(LLM_KV_EXPERT_ZERO_COUNT, uint32_t(2));
+    }
     if (arch == LLM_ARCH_BAILINGMOE25) {
         ms.add_kv(LLM_KV_ATTENTION_VALUE_LENGTH, uint32_t(128));
     }
@@ -1347,6 +1352,7 @@ static bool moe_mandatory(const llm_arch arch) {
         case LLM_ARCH_BAILINGMOE2:
         case LLM_ARCH_LLADA2:
         case LLM_ARCH_BAILINGMOE25:
+        case LLM_ARCH_LONGCAT_FLASH:
         case LLM_ARCH_BAILINGMOE3:
         case LLM_ARCH_DOTS1:
         case LLM_ARCH_AFMOE:
