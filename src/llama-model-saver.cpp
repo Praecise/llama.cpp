@@ -8,6 +8,7 @@
 #include "llama.h"
 #include "llama-hparams.h"
 #include "llama-model.h"
+#include "models/models.h"
 #include "llama-vocab.h"
 
 #include <algorithm>
@@ -207,6 +208,10 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_MOE_LATENT_SIZE,                   hparams.moe_latent_size);
     add_kv(LLM_KV_EXPERT_SHARED_FEED_FORWARD_LENGTH, hparams.n_ff_shexp);
     add_kv(LLM_KV_EXPERT_CHUNK_FEED_FORWARD_LENGTH,  hparams.n_ff_chexp);
+    if (model->arch == LLM_ARCH_ERNIE4_5_VL_MOE) {
+        add_kv(LLM_KV_EXPERT_VISION_FEED_FORWARD_LENGTH, hparams.n_ff_exp_vision);
+        add_kv(LLM_KV_EXPERT_VISION_TOKEN_IDS, static_cast<const llama_model_ernie4_5_vl_moe *>(model)->vision_token_ids);
+    }
     add_kv(LLM_KV_SWIGLU_CLAMP, std::vector<float>(
             hparams.swiglu_clamp.begin(), hparams.swiglu_clamp.begin() + hparams.n_layer_all));
     add_kv(LLM_KV_SWIGLU_CLAMP_EXP, std::vector<float>(

@@ -2641,6 +2641,9 @@ class TextModel(ModelBase):
         if chkhsh == "a8594e3edff7c29c003940395316294b2c623e09894deebbc65f33f1515df79e":
             # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-14B
             res = "hyperclovax"
+        if chkhsh == "e913abe989292f72d64788716f362bb67b0e70798683e0bcd0e8cb016ee680a0":
+            # ref: https://huggingface.co/naver-hyperclovax/HyperCLOVAX-SEED-Think-32B
+            res = "hyperclovax2"
 
         if res is None:
             logger.warning("\n")
