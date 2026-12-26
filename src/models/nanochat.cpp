@@ -75,7 +75,7 @@ llama_model_nanochat::graph::graph(const llm_graph_params & params) : llm_graph_
             cb(Vcur, "Vcur", il);
 
             cur = build_attn(inp_attn,
-                    layer.wo, nullptr, nullptr,
+                    layer.wo, nullptr,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
             cb(cur, "attn_out", il);
         }
@@ -92,9 +92,9 @@ llama_model_nanochat::graph::graph(const llm_graph_params & params) : llm_graph_
         cb(cur, "ffn_norm", il);
 
         cur = build_ffn(cur,
-                layer.ffn_up,   nullptr, nullptr,
-                nullptr,        nullptr, nullptr,
-                layer.ffn_down, nullptr, nullptr,
+                layer.ffn_up,   nullptr,
+                nullptr,        nullptr,
+                layer.ffn_down, nullptr,
                 nullptr, LLM_FFN_RELU_SQR, LLM_FFN_SEQ, il);
         cb(cur, "ffn_out", il);
 
