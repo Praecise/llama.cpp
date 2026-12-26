@@ -734,6 +734,7 @@ struct mtmd_model_loader {
                     } break;
                 case PROJECTOR_TYPE_QWEN2VL:
                 case PROJECTOR_TYPE_QWEN25VL:
+                case PROJECTOR_TYPE_HCXVL:
                 case PROJECTOR_TYPE_QWEN3VL:
                 case PROJECTOR_TYPE_LING3VL:
                     {
@@ -765,7 +766,13 @@ struct mtmd_model_loader {
                         }
                     } break;
                 case PROJECTOR_TYPE_ERNIE45VL:
+                case PROJECTOR_TYPE_LLAVA_OV15:
+                case PROJECTOR_TYPE_VIDEOLLAMA3:
                     {
+                        if (model.proj_type == PROJECTOR_TYPE_LLAVA_OV15) {
+                            hparams.ffn_op = FFN_GELU_ERF;
+                            log_ffn_op = "gelu_erf";
+                        }
                         hparams.image_resize_algo = RESIZE_ALGO_BICUBIC;
                         hparams.image_resize_pad  = PAD_NONE;
                         hparams.image_round_half_even = true; // smart_resize uses Python round()
@@ -2237,8 +2244,18 @@ struct mtmd_model_loader {
                 } break;
             case PROJECTOR_TYPE_QWEN2VL:
             case PROJECTOR_TYPE_QWEN25VL:
+            case PROJECTOR_TYPE_HCXVL:
+            case PROJECTOR_TYPE_VIDEOLLAMA3:
             case PROJECTOR_TYPE_EXAONE4_5:
                 {
+                    model.mm_0_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "weight"));
+                    model.mm_0_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "bias"));
+                    model.mm_1_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
+                    model.mm_1_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"));
+                } break;
+            case PROJECTOR_TYPE_LLAVA_OV15:
+                {
+                    model.class_rope = get_tensor(TN_CLASS_ROPE);
                     model.mm_0_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "weight"));
                     model.mm_0_b = get_tensor(mtmd_format(TN_LLAVA_PROJ, 0, "bias"));
                     model.mm_1_w = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
@@ -5175,6 +5192,9 @@ int mtmd_model::n_output_tokens_x(const mtmd_image_f32 * img, bool is_video) con
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
         case PROJECTOR_TYPE_ERNIE45VL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5218,6 +5238,9 @@ int mtmd_model::n_output_tokens_y(const mtmd_image_f32 * img, bool is_video) con
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
         case PROJECTOR_TYPE_ERNIE45VL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5337,6 +5360,9 @@ int mtmd_model::n_output_tokens(const mtmd_image_f32 * img, bool is_video) const
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_MAGEVL:
         case PROJECTOR_TYPE_ERNIE45VL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_SENSENOVA_U1:
         case PROJECTOR_TYPE_LING3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5754,6 +5780,9 @@ int mtmd_model::n_mmproj_embd() const {
             return mm_2_w->ne[1];
         case PROJECTOR_TYPE_QWEN2VL:
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
         case PROJECTOR_TYPE_MAGEVL:
         case PROJECTOR_TYPE_LFM3VL:
         case PROJECTOR_TYPE_EXAONE4_5:
@@ -5907,6 +5936,7 @@ int mtmd_model::n_temporal_merge() const {
     switch (proj_type) {
         case PROJECTOR_TYPE_QWEN2VL:
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_QWEN3VL:
         case PROJECTOR_TYPE_LFM3VL:
         case PROJECTOR_TYPE_MUSE_GLIMMER:

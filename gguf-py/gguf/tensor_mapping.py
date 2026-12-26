@@ -2137,6 +2137,7 @@ class TensorNameMap:
             "vision_tower.vision_model.embeddings.class_embedding",
             "model.vision_tower.embeddings.cls_token", # Intern-S1
             "vision_model.class_embedding", # llama 4
+            "visual.class_embedding", # llava-onevision-1.5
             "model.vision.patch_embedding.cls_embedding", # cogvlm
             "vision_model.radio_model.model.patch_generator.cls_token.token", # Nemotron Nano v2 VL
             "vision_model.embeddings.cls_register_token", # Nemotron Omni
@@ -2553,6 +2554,7 @@ class TensorNameMap:
 
         MODEL_TENSOR.V_PRE_NORM: (
             "visual.layernorm_pre", # mage-vl
+            "visual.pre_layernorm", # llava-onevision-1.5
             "vision_tower.vision_model.pre_layrnorm",
             "vision_tower.ln_pre", # pixtral-hf
             "vision_encoder.ln_pre", # pixtral

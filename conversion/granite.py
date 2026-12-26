@@ -175,7 +175,7 @@ class GraniteMoeSWAModel(GraniteSWAModel):
         yield from super().modify_tensors(data_torch, name, bid)
 
 
-@ModelBase.register("HyperCLOVAXForCausalLM")
+@ModelBase.register("HyperCLOVAXForCausalLM", "HyperCLOVAXVisionV2ForConditionalGeneration")
 @ModelBase.example("naver-hyperclovax/HyperCLOVAX-SEED-Think-14B")
 class HyperCLOVAXModel(GraniteModel):
     """Granite with a norm on each sub-layer output"""

@@ -53,6 +53,7 @@ class QwenModel(TextModel):
     "KORMoForCausalLM",
     "AudioFlamingo3ForConditionalGeneration",
     "DotsOCRForCausalLM",
+    "VideoLlama3ForConditionalGeneration",
 )
 @ModelBase.example("Qwen/Qwen2.5-7B-Instruct")
 class Qwen2Model(TextModel):
@@ -215,6 +216,7 @@ class Qwen2MoeModel(TextModel):
     "Qwen3Model",
     "LlavaOnevision2ForConditionalGeneration",
     "MageVLForConditionalGeneration",
+    "LLaVAOneVision1_5_ForConditionalGeneration",
 )
 @ModelBase.example("Qwen/Qwen3-8B")
 class Qwen3Model(Qwen2Model):

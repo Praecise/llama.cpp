@@ -1138,10 +1138,22 @@ struct mtmd_context {
             case PROJECTOR_TYPE_LING3VL:
             case PROJECTOR_TYPE_MIMOVL:
             case PROJECTOR_TYPE_MAGEVL:
+            case PROJECTOR_TYPE_LLAVA_OV15:
                 {
                     // <|vision_start|> ... (image embeddings) ... <|vision_end|>
                     img_beg = "<|vision_start|>";
                     img_end = "<|vision_end|>";
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(models.v.get());
+                } break;
+            case PROJECTOR_TYPE_VIDEOLLAMA3:
+                {
+                    image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(models.v.get());
+                } break;
+            case PROJECTOR_TYPE_HCXVL:
+                {
+                    // <|image_start|> ... (image embeddings) ... <|image_end|>
+                    img_beg = "<|image_start|>";
+                    img_end = "<|image_end|>";
                     image_preproc = std::make_unique<mtmd_image_preprocessor_dyn_size>(models.v.get());
                 } break;
             case PROJECTOR_TYPE_MINIMAX_M3:

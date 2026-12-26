@@ -143,6 +143,7 @@
 
 #define TN_POS_EMBD        "%s.position_embd.weight"
 #define TN_CLASS_EMBD      "v.class_embd"
+#define TN_CLASS_ROPE      "v.class_rope" // rope angles of the class embedding
 #define TN_CLASS_POS_EMBD  "v.class_position_embd.weight"
 #define TN_PATCH_EMBD      "v.patch_embd.weight"  // not rename tensor with ".0" postfix for backward compat
 #define TN_PATCH_EMBD_1    "v.patch_embd.weight.1"
@@ -654,6 +655,9 @@ enum projector_type {
     PROJECTOR_TYPE_MIMOVL,
     PROJECTOR_TYPE_MAGEVL,
     PROJECTOR_TYPE_ERNIE45VL,
+    PROJECTOR_TYPE_LLAVA_OV15,
+    PROJECTOR_TYPE_VIDEOLLAMA3,
+    PROJECTOR_TYPE_HCXVL,
     PROJECTOR_TYPE_MINIMAX_M3,
     PROJECTOR_TYPE_GRANITE4_VISION,
     PROJECTOR_TYPE_GRANITE_DOCLING,
@@ -770,6 +774,9 @@ static std::map<projector_type, std::string> PROJECTOR_TYPE_NAMES = {
     { PROJECTOR_TYPE_MIMOVL,            "mimovl"},
     { PROJECTOR_TYPE_MAGEVL,            "magevl"},
     { PROJECTOR_TYPE_ERNIE45VL,         "ernie45vl"},
+    { PROJECTOR_TYPE_LLAVA_OV15,        "llava_ov1.5"},
+    { PROJECTOR_TYPE_VIDEOLLAMA3,       "videollama3"},
+    { PROJECTOR_TYPE_HCXVL,             "hcxvl"},
     { PROJECTOR_TYPE_MINIMAX_M3,        "minimax_m3"},
     { PROJECTOR_TYPE_GRANITE4_VISION,   "granite4_vision"},
     { PROJECTOR_TYPE_GRANITE_DOCLING,   "granite_docling"},

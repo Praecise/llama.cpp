@@ -804,6 +804,7 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
             } break;
         case PROJECTOR_TYPE_QWEN2VL:
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
             {
                 builder = std::make_unique<mtmd_graph_qwen2vl>(ctx, img);
             } break;
@@ -814,6 +815,14 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
         case PROJECTOR_TYPE_MAGEVL:
             {
                 builder = std::make_unique<mtmd_graph_magevl>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_LLAVA_OV15:
+            {
+                builder = std::make_unique<mtmd_graph_llava_ov15>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
+            {
+                builder = std::make_unique<mtmd_graph_videollama3>(ctx, img);
             } break;
         case PROJECTOR_TYPE_ERNIE45VL:
             {

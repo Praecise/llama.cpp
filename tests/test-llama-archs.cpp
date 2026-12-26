@@ -670,7 +670,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
         ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({8, 12, 12, 0}));
     } else if (arch == LLM_ARCH_ERNIE4_5_VL_MOE) {
         // [h, w, t]
-        ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({11, 11, 10, 0}));
+        ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({22, 22, 20, 0}));
         ms.add_kv(LLM_KV_EXPERT_VISION_FEED_FORWARD_LENGTH, uint32_t(48));
         ms.add_kv(LLM_KV_EXPERT_VISION_TOKEN_IDS, std::vector<int32_t>({5, 6, 7}));
     } else if (arch == LLM_ARCH_HY_V4_FLASH) {

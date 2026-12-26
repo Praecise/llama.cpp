@@ -1313,6 +1313,7 @@ struct mtmd_model {
     ggml_tensor * mm_0_b = nullptr;
     ggml_tensor * mm_2_w = nullptr;
     ggml_tensor * mm_2_b = nullptr;
+    ggml_tensor * class_rope = nullptr;        // llava-onevision-1.5
     ggml_tensor * mm_merger_fc1_w = nullptr;   // minimax-m3
     ggml_tensor * mm_merger_fc1_b = nullptr;
     ggml_tensor * mm_merger_fc2_w = nullptr;

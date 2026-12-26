@@ -82,6 +82,16 @@ struct mtmd_graph_ernie45vl : mtmd_graph {
     ggml_cgraph * build() override;
 };
 
+struct mtmd_graph_llava_ov15 : mtmd_graph {
+    mtmd_graph_llava_ov15(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
+struct mtmd_graph_videollama3 : mtmd_graph {
+    mtmd_graph_videollama3(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
+    ggml_cgraph * build() override;
+};
+
 struct mtmd_graph_magevl : mtmd_graph {
     mtmd_graph_magevl(mtmd_subcontext * ctx, const mtmd_image_f32 & img) : mtmd_graph(ctx, img) {}
     ggml_cgraph * build() override;

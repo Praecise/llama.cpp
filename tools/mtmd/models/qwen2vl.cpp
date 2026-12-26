@@ -10,7 +10,7 @@ ggml_cgraph * mtmd_graph_qwen2vl::build() {
     const int n_pos            = n_patches;
     const int num_position_ids = n_pos * 4; // m-rope requires 4 dim per position
 
-    norm_type norm_t = proj_type == PROJECTOR_TYPE_QWEN25VL
+    norm_type norm_t = (proj_type == PROJECTOR_TYPE_QWEN25VL || proj_type == PROJECTOR_TYPE_HCXVL)
         ? NORM_TYPE_RMS // qwen 2.5 vl
         : NORM_TYPE_NORMAL; // qwen 2 vl
 

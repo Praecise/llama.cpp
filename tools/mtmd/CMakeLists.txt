@@ -81,7 +81,9 @@ add_library(mtmd
             models/sensenova-u1.cpp
             models/minimax-m3.cpp
             models/qwen3vl.cpp
+            models/llava-ov15.cpp
             models/magevl.cpp
+            models/videollama3.cpp
             models/ernie45vl.cpp
             models/lfm3vl.cpp
             models/lfm3a.cpp

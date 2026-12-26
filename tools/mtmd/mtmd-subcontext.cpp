@@ -1173,12 +1173,14 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
         case PROJECTOR_TYPE_GLM4V:
         case PROJECTOR_TYPE_GLM5V:
         case PROJECTOR_TYPE_ERNIE45VL:
+        case PROJECTOR_TYPE_LLAVA_OV15:
+        case PROJECTOR_TYPE_VIDEOLLAMA3:
         case PROJECTOR_TYPE_OVIS2_5:
             {
                 const int merge_ratio = hparams.n_merge;
                 const int pw = image_size_width  / patch_size / merge_ratio;
                 const int ph = image_size_height / patch_size / merge_ratio;
-                std::vector<int> positions(n_pos * 4);
+                std::vector<int> positions(num_patches * 4);
                 int ptr = 0;
                 for (int ty = 0; ty < ph; ty++) {
                     for (int tx = 0; tx < pw; tx++) {
@@ -1278,13 +1280,14 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                 set_input_i32("positions", positions);
             } break;
         case PROJECTOR_TYPE_QWEN25VL:
+        case PROJECTOR_TYPE_HCXVL:
         case PROJECTOR_TYPE_EXAONE4_5:
         case PROJECTOR_TYPE_YOUTUVL:
             {
                 // pw * ph = number of tokens output by ViT after apply patch merger
                 // ipw * ipw = number of vision token been processed inside ViT
                 const bool use_window_attn =
-                    (model.proj_type == PROJECTOR_TYPE_QWEN25VL || model.proj_type == PROJECTOR_TYPE_EXAONE4_5)
+                    (model.proj_type == PROJECTOR_TYPE_QWEN25VL || model.proj_type == PROJECTOR_TYPE_HCXVL || model.proj_type == PROJECTOR_TYPE_EXAONE4_5)
                         ? hparams.n_wa_pattern > 0
                         : !hparams.wa_layer_indexes.empty();
                 const int merge_ratio = 2;
