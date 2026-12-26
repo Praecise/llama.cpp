@@ -187,6 +187,8 @@
 #define TN_MM_POOL_K       "mm.pool.k.%s"           // molmo2
 #define TN_MM_POOL_V       "mm.pool.v.%s"           // molmo2
 #define TN_MM_POOL_O       "mm.pool.out.%s"         // molmo2
+#define TN_MM_POOL_POS     "mm.pool.position_embd.%s" // molmo3
+#define TN_MM_PATCH_POS    "mm.patch_position.%s"   // molmo3
 #define TN_MM_POS_EMBD     "mm.position_embd.%s"    // granite docling
 #define TN_MVLM_PROJ_MLP   "mm.model.mlp.%d.%s"
 #define TN_MVLM_PROJ_BLOCK "mm.model.mb_block.%d.block.%d.%s"
@@ -1051,23 +1053,24 @@ struct mtmd_image_f32 {
     }
 };
 
-// Molmo2: which patches every image token pools, and the order of the tokens
+// Molmo2, Molmo3: which patches every image token pools, and the order of the tokens
 // the image is a stack of tiles, [overview, tile(0,0), tile(0,1), ...], and the tiles overlap
 struct mtmd_molmo2_layout {
     // tokens around the image, in the order of the "mm.token_embd" rows
     enum token { TOK_COL, TOK_START, TOK_LOW_RES_START, TOK_END };
 
     std::vector<int32_t> pool;  // n_merge^2 patch indices per image token, -1 is padding
+    std::vector<int32_t> pos;   // (view, row, column) of every entry of pool
     std::vector<int32_t> order; // index of an image token, or -1 - token
 
     mtmd_molmo2_layout(int side, int overlap, int merge, int grid_x, int grid_y) {
-        add_grid(side, side, merge, TOK_LOW_RES_START, false, [side](int y, int x) { return y * side + x; });
+        add_grid(side, side, merge, TOK_LOW_RES_START, 0, [side](int y, int x) { return y * side + x; });
         if (grid_x <= 0 || grid_y <= 0) {
             return;
         }
         const int window = side - 2 * overlap;
         const auto tile_of = [&](int p, int n) { return std::min(std::max(p - overlap, 0) / window, n - 1); };
-        add_grid(window * grid_y + 2 * overlap, window * grid_x + 2 * overlap, merge, TOK_START, true, [&](int y, int x) {
+        add_grid(window * grid_y + 2 * overlap, window * grid_x + 2 * overlap, merge, TOK_START, 1, [&](int y, int x) {
             const int ty = tile_of(y, grid_y);
             const int tx = tile_of(x, grid_x);
             return (1 + ty * grid_x + tx) * side * side + (y - ty * window) * side + (x - tx * window);
@@ -1076,7 +1079,7 @@ struct mtmd_molmo2_layout {
 
 private:
     template <typename F>
-    void add_grid(int h, int w, int merge, token start, bool col_tokens, F patch) {
+    void add_grid(int h, int w, int merge, token start, int view, F patch) {
         const int rows  = (h + merge - 1) / merge;
         const int cols  = (w + merge - 1) / merge;
         const int pad_y = (rows * merge - h) / 2;
@@ -1089,9 +1092,10 @@ private:
                     const int y = r * merge + i / merge - pad_y;
                     const int x = c * merge + i % merge - pad_x;
                     pool.push_back(y >= 0 && y < h && x >= 0 && x < w ? patch(y, x) : -1);
+                    pos.insert(pos.end(), { view, y, x });
                 }
             }
-            if (col_tokens) {
+            if (view > 0) {
                 order.push_back(-1 - TOK_COL);
             }
         }

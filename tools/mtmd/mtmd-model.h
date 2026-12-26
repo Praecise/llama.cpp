@@ -1478,6 +1478,9 @@ struct mtmd_model {
     ggml_tensor * mm_pool_o_w = nullptr;
     ggml_tensor * mm_pool_o_b = nullptr;
     ggml_tensor * mm_tok_embd = nullptr;
+    ggml_tensor * mm_pool_pos    = nullptr; // molmo3: embedding of each slot of a pooling window
+    ggml_tensor * mm_patch_pos_w = nullptr; // molmo3: projection of the sinusoidal patch positions
+    ggml_tensor * mm_patch_pos_b = nullptr;
 
     ggml_tensor * mm_visual_embd = nullptr; // ovis2.5: embeddings of the visual vocabulary
 

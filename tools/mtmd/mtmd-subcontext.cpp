@@ -2590,9 +2590,11 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
 
                 std::vector<float> mask(layout.pool.size());
                 std::vector<float> mean(layout.pool.size());
+                std::vector<float> rcp(n_img);
                 for (int i = 0; i < n_img; i++) {
                     int32_t * idx = layout.pool.data() + i * merge;
                     const int n_valid = (int) std::count_if(idx, idx + merge, [](int32_t v) { return v >= 0; });
+                    rcp[i] = 1.0f / n_valid;
                     for (int j = 0; j < merge; j++) {
                         const bool valid = idx[j] >= 0;
                         mask[i * merge + j] = valid ? 0.0f : -INFINITY;
@@ -2608,6 +2610,23 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
                 set_input_f32("pool_mask", mask);
                 set_input_f32("pool_mean", mean);
                 set_input_i32("tok_order", layout.order);
+                if (model.mm_pool_pos) {
+                    set_input_f32("pool_rcp", rcp);
+                }
+                if (model.mm_patch_pos_w) {
+                    // [sin, cos] pairs, one block per axis, theta = 10000
+                    const int n_freq = (int) model.mm_patch_pos_w->ne[0] / 6;
+                    std::vector<float> pos;
+                    pos.reserve(layout.pos.size() * 2 * n_freq);
+                    for (const int32_t p : layout.pos) {
+                        for (int f = 0; f < n_freq; f++) {
+                            const float a = std::max(p, 0) * std::pow(10000.0f, -(float) f / n_freq);
+                            pos.push_back(std::sin(a));
+                            pos.push_back(std::cos(a));
+                        }
+                    }
+                    set_input_f32("patch_pos", pos);
+                }
             } break;
         case PROJECTOR_TYPE_GRANITE4_VISION:
             {

@@ -2,7 +2,9 @@
 
 // Molmo2: SigLIP2 over the overview and the overlapping tiles, attention pooling of 2x2 patches over the whole
 // picture, a SwiGLU projector, then the text embeddings of the tokens around the image
+// Molmo3 adds the position of every patch and of every slot of a pooling window
 // ref: https://github.com/huggingface/transformers/blob/main/src/transformers/models/molmo2/modular_molmo2.py
+//      https://github.com/huggingface/transformers/blob/main/src/transformers/models/molmo3/modular_molmo3.py
 ggml_cgraph * mtmd_graph_molmo2::build() {
     const int n_pos = tile_side * tile_side;
     const int px    = img.nx();
@@ -61,12 +63,33 @@ ggml_cgraph * mtmd_graph_molmo2::build() {
         ggml_set_input(tok_order);
 
         cur = ggml_get_rows(ctx0, cur, pool_idx);
+        if (model.mm_patch_pos_w) {
+            // sin and cos of the (view, row, column) of every pooled patch
+            ggml_tensor * pos = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, model.mm_patch_pos_w->ne[0], layout.pool.size());
+            ggml_set_name(pos, "patch_pos");
+            ggml_set_input(pos);
+            cur = ggml_add(ctx0, cur, ggml_add(ctx0, build_mm(model.mm_patch_pos_w, pos), model.mm_patch_pos_b));
+        }
         cur = ggml_reshape_3d(ctx0, cur, n_feat, n_pool, n_img);
 
         ggml_tensor * query = ggml_mul(ctx0, cur, pool_mean);
         query = ggml_cont(ctx0, ggml_permute(ctx0, query, 1, 0, 2, 3));
         query = ggml_sum_rows(ctx0, query);
         query = ggml_reshape_2d(ctx0, query, n_feat, n_img);
+
+        if (model.mm_pool_pos) {
+            // the slot embeddings also enter the mean over the padding, which is over the valid patches only
+            ggml_tensor * slot_pos = ggml_view_2d(ctx0, model.mm_pool_pos, n_feat, n_pool, model.mm_pool_pos->nb[1], 0);
+            ggml_tensor * slot_sum = ggml_sum_rows(ctx0, ggml_cont(ctx0, ggml_transpose(ctx0, slot_pos)));
+            slot_sum = ggml_reshape_2d(ctx0, slot_sum, n_feat, 1);
+
+            ggml_tensor * pool_rcp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, n_img);
+            ggml_set_name(pool_rcp, "pool_rcp");
+            ggml_set_input(pool_rcp);
+
+            query = ggml_add(ctx0, query, ggml_mul(ctx0, ggml_repeat_4d(ctx0, slot_sum, n_feat, n_img, 1, 1), pool_rcp));
+            cur   = ggml_add(ctx0, cur, slot_pos);
+        }
 
         ggml_tensor * q = ggml_add(ctx0, build_mm(model.mm_pool_q_w, query), model.mm_pool_q_b);
         ggml_tensor * k = ggml_add(ctx0, build_mm(model.mm_pool_k_w, cur),   model.mm_pool_k_b);
@@ -80,7 +103,7 @@ ggml_cgraph * mtmd_graph_molmo2::build() {
         cur = build_ffn(cur,
             model.mm_3_w, nullptr,
             model.mm_1_w, nullptr,
-            model.mm_2_w, model.mm_2_b, // the bias is the text embedding of the image patch token
+            model.mm_2_w, model.mm_2_b, // molmo2: the bias is the text embedding of the image patch token
             FFN_SILU, -1);
 
         // weave in the tokens around the image

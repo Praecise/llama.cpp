@@ -2652,13 +2652,17 @@ struct mtmd_model_loader {
                     model.mm_pool_k_b = get_tensor(mtmd_format(TN_MM_POOL_K, "bias"));
                     model.mm_pool_v_w = get_tensor(mtmd_format(TN_MM_POOL_V, "weight"));
                     model.mm_pool_v_b = get_tensor(mtmd_format(TN_MM_POOL_V, "bias"));
-                    model.mm_pool_o_w = get_tensor(mtmd_format(TN_MM_POOL_O, "weight"));
-                    model.mm_pool_o_b = get_tensor(mtmd_format(TN_MM_POOL_O, "bias"));
+                    model.mm_pool_o_w = get_tensor(mtmd_format(TN_MM_POOL_O, "weight"), false);
+                    model.mm_pool_o_b = get_tensor(mtmd_format(TN_MM_POOL_O, "bias"), false);
                     model.mm_1_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 1, "weight"));
                     model.mm_2_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "weight"));
-                    model.mm_2_b      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"));
+                    model.mm_2_b      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 2, "bias"), false);
                     model.mm_3_w      = get_tensor(mtmd_format(TN_LLAVA_PROJ, 3, "weight"));
                     model.mm_tok_embd = get_tensor(mtmd_format(TN_MM_TOK_EMBD, "weight"));
+                    // molmo3
+                    model.mm_pool_pos    = get_tensor(mtmd_format(TN_MM_POOL_POS,  "weight"), false);
+                    model.mm_patch_pos_w = get_tensor(mtmd_format(TN_MM_PATCH_POS, "weight"), false);
+                    model.mm_patch_pos_b = get_tensor(mtmd_format(TN_MM_PATCH_POS, "bias"),   model.mm_patch_pos_w != nullptr);
                 } break;
             case PROJECTOR_TYPE_GRANITE_DOCLING:
                 {

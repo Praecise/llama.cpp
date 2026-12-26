@@ -1321,6 +1321,8 @@ class MODEL_TENSOR(IntEnum):
     V_MM_POOL_K          = auto() # molmo2
     V_MM_POOL_V          = auto() # molmo2
     V_MM_POOL_O          = auto() # molmo2
+    V_MM_POOL_POS        = auto() # molmo3
+    V_MM_PATCH_POS       = auto() # molmo3
     V_MM_INP_NORM        = auto()
     V_MM_INP_PROJ        = auto() # gemma3
     V_MM_SOFT_EMB_NORM   = auto() # gemma3
@@ -2420,6 +2422,8 @@ TENSOR_NAMES: dict[MODEL_TENSOR, str] = {
     MODEL_TENSOR.V_MM_POOL_K:               "mm.pool.k",
     MODEL_TENSOR.V_MM_POOL_V:               "mm.pool.v",
     MODEL_TENSOR.V_MM_POOL_O:               "mm.pool.out",
+    MODEL_TENSOR.V_MM_POOL_POS:             "mm.pool.position_embd",
+    MODEL_TENSOR.V_MM_PATCH_POS:            "mm.patch_position",
     MODEL_TENSOR.V_MM_INP_PROJ:             "mm.input_projection",
     MODEL_TENSOR.V_MM_INP_NORM:             "mm.input_norm",
     MODEL_TENSOR.V_MM_SOFT_EMB_NORM:        "mm.soft_emb_norm",         # gemma3n
@@ -2936,6 +2940,8 @@ MODEL_TENSORS: dict[MODEL_ARCH, list[MODEL_TENSOR]] = {
         MODEL_TENSOR.V_MM_POOL_K,
         MODEL_TENSOR.V_MM_POOL_V,
         MODEL_TENSOR.V_MM_POOL_O,
+        MODEL_TENSOR.V_MM_POOL_POS,
+        MODEL_TENSOR.V_MM_PATCH_POS,
         MODEL_TENSOR.V_MM_INP_PROJ,
         MODEL_TENSOR.V_MM_INP_NORM,
         MODEL_TENSOR.V_MM_SOFT_EMB_NORM,

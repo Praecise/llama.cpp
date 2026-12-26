@@ -115,20 +115,23 @@ class Molmo2VisionModel(MmprojModel):
     def set_gguf_parameters(self):
         super().set_gguf_parameters()
         assert self.hparams_vision is not None
+        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.MOLMO2)
+        self.gguf_writer.add_vision_attention_layernorm_eps(self.hparams_vision["layer_norm_eps"])
+        self.gguf_writer.add_vision_use_gelu(True)
+        self.write_preprocessor()
+        self.gguf_writer.add_vision_feature_layers(self.feature_layers)
+
+    def write_preprocessor(self):
         pre = self.preprocessor_config
         pool, overlap = pre["pooling_size"], pre["overlap_margins"]
         assert pool[0] == pool[1] and overlap[0] == overlap[1]
         assert pre["image_use_col_tokens"] and not pre["use_single_crop_col_tokens"] and pre["use_single_crop_start_token"]
-        self.gguf_writer.add_clip_projector_type(gguf.VisionProjectorType.MOLMO2)
-        self.gguf_writer.add_vision_attention_layernorm_eps(self.hparams_vision["layer_norm_eps"])
-        self.gguf_writer.add_vision_use_gelu(True)
         self.gguf_writer.add_vision_projector_scale_factor(pool[0])
         self.gguf_writer.add_vision_preproc_max_tiles(pre["max_crops"])
         self.gguf_writer.add_vision_preproc_overlap_patches(overlap[0])
-        self.gguf_writer.add_vision_feature_layers(self.feature_layers)
 
     def tensor_force_quant(self, name, new_name, bid, n_dims):
-        if "patch_embd" in new_name or "position_embd" in new_name or "token_embd" in new_name:
+        if "patch_embd" in new_name or "position" in new_name or "token_embd" in new_name:
             return gguf.GGMLQuantizationType.F32
         return super().tensor_force_quant(name, new_name, bid, n_dims)
 
@@ -173,3 +176,116 @@ class Molmo2VisionModel(MmprojModel):
             # w1 = gate, w2 = down, w3 = up
             idx = int(base.removeprefix("model.vision_backbone.image_projector.w"))
             yield self.format_tensor_name(T.V_MMPROJ, idx, suffix), data_torch
+
+
+@ModelBase.register("Molmo3ForConditionalGeneration")
+@ModelBase.example("allenai/Molmo3-8B", "allenai/Molmo3-4B")
+class Molmo3Model(Qwen3Model):
+    """Qwen3, without the heads that point at pixels: the model answers in text"""
+    model_arch = gguf.MODEL_ARCH.QWEN3
+
+    _RENAMES = {
+        "attn_norm": "input_layernorm",
+        "ff_norm":   "post_attention_layernorm",
+        "ff_out":    "mlp.down_proj",
+        "attn_out":  "self_attn.o_proj",
+        "q_norm":    "self_attn.q_norm",
+        "k_norm":    "self_attn.k_norm",
+    }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.hparams["qk_norm_type"] != "qwen3":
+            raise NotImplementedError("Only the Molmo3 models built on Qwen3 are supported")
+        self._embd: dict[str, Tensor] = {}
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, _ = item
+        if name != "lm_head.weight" and not name.startswith("model.transformer."):
+            return None
+        return super().filter_tensors(item)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        if name.startswith("model.transformer.wte."):
+            # the additional tokens have their own table
+            self._embd[name.rsplit(".", 1)[1]] = data_torch
+            if len(self._embd) == 2:
+                embd = torch.cat([self._embd["embedding"], self._embd["new_embedding"]], dim=0)
+                yield from super().modify_tensors(embd, "model.embed_tokens.weight", bid)
+        elif name == "model.transformer.ln_f.weight":
+            yield from super().modify_tensors(data_torch, "model.norm.weight", bid)
+        elif name.startswith("model.transformer.blocks."):
+            assert bid is not None
+            prefix = f"model.layers.{bid}."
+            part = name.removeprefix(f"model.transformer.blocks.{bid}.").removesuffix(".weight")
+            if part == "att_proj":
+                n_head, n_kv, d_head = (self.hparams[k] for k in ("num_attention_heads", "num_key_value_heads", "head_dim"))
+                parts = data_torch.split([n_head * d_head, n_kv * d_head, n_kv * d_head], dim=0)
+                for key, data in zip(("q_proj", "k_proj", "v_proj"), parts):
+                    yield from super().modify_tensors(data, f"{prefix}self_attn.{key}.weight", bid)
+            elif part == "ff_proj":
+                up, gate = data_torch.chunk(2, dim=0)
+                yield from super().modify_tensors(up, f"{prefix}mlp.up_proj.weight", bid)
+                yield from super().modify_tensors(gate, f"{prefix}mlp.gate_proj.weight", bid)
+            else:
+                yield from super().modify_tensors(data_torch, f"{prefix}{self._RENAMES[part]}.weight", bid)
+        else:
+            yield from super().modify_tensors(data_torch, name, bid)
+
+
+@ModelBase.register("Molmo3ForConditionalGeneration")
+@ModelBase.example("allenai/Molmo3-8B", "allenai/Molmo3-4B")
+class Molmo3VisionModel(Molmo2VisionModel):
+    _PREFIXES = {
+        "model.vit.":                         "model.vision_backbone.image_vit.",
+        "model.connector.image_pooling_2d.":  "model.vision_backbone.image_pooling_2d.",
+        "model.connector.image_projector.":   "model.vision_backbone.image_projector.",
+    }
+
+    def get_vision_config(self) -> dict[str, Any]:
+        config = dict(self.global_config["vision_config"])
+        size = config["image_size"]
+        assert size[0] == size[1]
+        config["image_size"] = size[0]
+        n_layer = config["num_hidden_layers"]
+        self.feature_layers = [il % n_layer for il in self.global_config["adapter_config"]["vision_feature_layer"]]
+        config["num_hidden_layers"] = max(self.feature_layers) + 1
+        rope = (self.global_config.get("rope_parameters") or {}).get("patch_position") or {}
+        if rope.get("rope_theta", 10000.0) != 10000.0 or rope.get("rope_type", "default") != "default":
+            raise NotImplementedError("Only the default patch positions of Molmo3 are supported")
+        return config
+
+    def write_preprocessor(self):
+        assert self.hparams_vision is not None
+        pre = self.preprocessor_config
+        pool, overlap = pre["pooling_size"], pre["overlap_margins"]
+        assert pool[0] == pool[1] and overlap[0] == overlap[1]
+        self.gguf_writer.add_vision_projector_scale_factor(pool[0])
+        self.gguf_writer.add_vision_preproc_max_tiles(pre["max_crops"])
+        self.gguf_writer.add_vision_preproc_overlap_patches(overlap[0])
+
+    @classmethod
+    def filter_tensors(cls, item: tuple[str, Callable[[], Tensor]]) -> tuple[str, Callable[[], Tensor]] | None:
+        name, gen = item
+        if name.startswith("model.connector.positional_embeddings.") or name.startswith("model.subpatch_pos_embed."):
+            return MmprojModel.filter_tensors(item)
+        for old, new in cls._PREFIXES.items():
+            if name.startswith(old):
+                name = new + name.removeprefix(old)
+        return super().filter_tensors((name, gen))
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        T = gguf.MODEL_TENSOR
+        if name == "model.transformer.wte.new_embedding":
+            first = self.global_config["text_config"]["vocab_size"] - data_torch.shape[0]
+            ids = [self.global_config[k] - first for k in (
+                "image_col_id", "image_start_token_id", "low_res_image_start_token_id", "image_end_token_id")]
+            # the image embeddings replace those of the image patch tokens
+            yield self.format_tensor_name(T.V_MM_TOK_EMBD), data_torch[torch.tensor(ids)]
+        elif name == "model.connector.positional_embeddings.bias":
+            yield self.format_tensor_name(T.V_MM_POOL_POS), data_torch
+        elif name.startswith("model.subpatch_pos_embed.proj."):
+            yield self.format_tensor_name(T.V_MM_PATCH_POS, suffix="." + name.rsplit(".", 1)[1]), data_torch
+        else:
+            yield from super().modify_tensors(data_torch, name, bid)
